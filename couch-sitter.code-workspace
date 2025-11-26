@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../mycouch"
+		},
+		{
+			"path": "../roady"
+		}
+	],
+	"settings": {}
+}

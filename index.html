@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#1a1a1a">
+    <meta name="description" content="Equipment checklist for band roadies">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="couch_sitter">
+    <title>Couch-Sitter - Admin Panel</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="/manifest.json">
+
+    <!-- Icons -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192x192.png">
+    <link rel="apple-touch-icon" href="/icons/icon-192x192.png">
+
+    <!-- Stylesheets -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+    <link rel="stylesheet" href="css/styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/pouchdb@8.0.1/dist/pouchdb.min.js"></script>
+    <script src="https://unpkg.com/nostr-tools@2.5.2/lib/nostr.bundle.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script src="js/db.js"></script>
+    <script src="js/app.js"></script>
+
+    <script async crossorigin="anonymous"
+        data-clerk-publishable-key="pk_test_ZW5hYmxlZC1oYXdrLTU2LmNsZXJrLmFjY291bnRzLmRldiQ"
+        src="https://enabled-hawk-56.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+        type="text/javascript">
+        </script>
+
+    <script type="text/javascript">
+        window.addEventListener('load', async function () {
+            await Clerk.load();
+
+            console.log('[Clerk Debug] Configuration:', {
+                instance: window.Clerk.__unstable__instance?.instanceId,
+                frontendApi: window.Clerk.frontendApi,
+                isSignedIn: window.Clerk.isSignedIn,
+                user: window.Clerk.user ? window.Clerk.user.id : 'none',
+                session: window.Clerk.session ? 'exists' : 'none'
+            });
+
+            const appContainer = document.querySelector('body > div[x-data]');
+            const navBar = document.querySelector('nav.container-fluid');
+            const mainContent = document.querySelector('main.container');
+
+            if (!appContainer || !navBar || !mainContent) return;
+
+            if (Clerk.isSignedIn) {
+                // Render full UI
+                navBar.style.display = '';
+                mainContent.style.display = '';
+                // Remove sign-in overlay if present
+                const signInDiv = document.getElementById('sign-in');
+                if (signInDiv) signInDiv.remove();
+                // Mount user button in header (far right)
+                let userButtonDiv = document.getElementById('user-button');
+                if (!userButtonDiv) {
+                    userButtonDiv = document.createElement('div');
+                    userButtonDiv.id = 'user-button';
+                    userButtonDiv.style.display = 'inline-block';
+                    userButtonDiv.style.float = 'right';
+                    userButtonDiv.style.marginLeft = '1rem';
+                    // Find the rightmost <ul> in navBar
+                    const navLists = navBar.querySelectorAll('ul');
+                    if (navLists.length > 1) {
+                        navLists[1].appendChild(userButtonDiv);
+                    } else {
+                        navBar.appendChild(userButtonDiv);
+                    }
+                }
+                Clerk.mountUserButton(userButtonDiv);
+            } else {
+                // Render only header bar with 'CouchSitter', remove rest
+                navBar.style.display = '';
+                mainContent.style.display = 'none';
+                // Remove all children from mainContent
+                while (mainContent.firstChild) {
+                    mainContent.removeChild(mainContent.firstChild);
+                }
+                // Optionally, mount Clerk sign-in UI as overlay
+                if (!document.getElementById('sign-in')) {
+                    const signInDiv = document.createElement('div');
+                    signInDiv.id = 'sign-in';
+                    signInDiv.style.position = 'fixed';
+                    signInDiv.style.top = '0';
+                    signInDiv.style.left = '0';
+                    signInDiv.style.width = '100vw';
+                    signInDiv.style.height = '100vh';
+                    signInDiv.style.background = 'var(--pico-background-color, #222)';
+                    signInDiv.style.zIndex = '1000';
+                    signInDiv.style.display = 'flex';
+                    signInDiv.style.alignItems = 'center';
+                    signInDiv.style.justifyContent = 'center';
+                    document.body.appendChild(signInDiv);
+                    Clerk.mountSignIn(signInDiv);
+                }
+            }
+        });
+    </script>
+
+    <!-- Service Worker Registration -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/sw.js')
+                    .then(registration => {
+                        console.log('ServiceWorker registered:', registration);
+                    })
+                    .catch(error => {
+                        console.log('ServiceWorker registration failed:', error);
+                    });
+            });
+        }
+    </script>
+</head>
+
+<body>
+    <div x-data="couch_sitter" x-cloak>
+        <nav class="container-fluid">
+            <ul>
+                <li><strong>Couch-Sitter</strong></li>
+            </ul>
+            <ul>
+                <li><a href="#" @click.prevent="currentView = 'apps'"
+                        :class="{ active: currentView === 'apps' }">Apps</a></li>
+                <li><a href="#" @click.prevent="currentView = 'tenants'"
+                        :class="{ active: currentView === 'tenants' }">Tenants</a></li>
+                <li><a href="#" @click.prevent="currentView = 'users'"
+                        :class="{ active: currentView === 'users' }">Users</a></li>
+                <li><a href="#" @click.prevent="currentView = 'settings'"
+                        :class="{ active: currentView === 'settings' }">Settings</a></li>
+            </ul>
+        </nav>
+
+        <main class="container">
+            <!-- Apps View (Primary) -->
+            <div x-show="currentView === 'apps'">
+                <hgroup>
+                    <h2>Applications</h2>
+                    <p>Manage CouchDB applications and their databases</p>
+                </hgroup>
+                <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem;">
+                    <button @click="openCreateApplicationDialog()">+ Add Application</button>
+                </div>
+
+                <!-- Add/Edit Application Dialog -->
+                <dialog :open="showAddApplication">
+                    <article style="display: flex; flex-direction: column; height: auto;">
+                        <header style="display: flex; align-items: center; gap: 1rem;">
+                            <a href="#" @click.prevent="cancelApplicationEdit()"
+                                style="font-size: 1.5rem; text-decoration: none;">←</a>
+                            <h3 style="margin: 0;" x-text="editingApplication ? 'Edit Application' : 'Add Application'">
+                            </h3>
+                        </header>
+                        <div style="flex: 1; overflow-y: auto; padding: 0 var(--pico-spacing);">
+                            <label>
+                                Application Name
+                                <input type="text" x-model="newApplication.name"
+                                    placeholder="e.g., 'Roady', 'Booking'" />
+                                <small>The name of your application</small>
+                            </label>
+
+                            <label>
+                                Description
+                                <input type="text" x-model="newApplication.description"
+                                    placeholder="e.g., 'Band management app'" />
+                                <small>Optional description of the application</small>
+                            </label>
+
+                            <label>
+                                Database Name
+                                <input type="text" x-model="newApplication.databaseName" placeholder="e.g., 'roady'" />
+                                <small>CouchDB database name (auto-generated from app name if empty)</small>
+                            </label>
+
+                            <label>
+                                Clerk Issuer URL
+                                <input type="text" x-model="newApplication.clerkIssuerId"
+                                    placeholder="https://issuer.clerk.accounts.dev" />
+                                <small>Clerk JWT issuer URL for this app (optional)</small>
+                            </label>
+                        </div>
+                        <footer
+                            style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+                            <button x-show="editingApplication" @click="deleteApplication(editingApplication._id)"
+                                class="secondary outline"
+                                style="background: var(--pico-del-color, #c0392b); color: white; margin: 0;">Delete</button>
+                            <button @click="saveApplication()" style="margin: 0;">Save</button>
+                        </footer>
+                    </article>
+                </dialog>
+
+                <!-- Applications List -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem;">
+                    <template x-for="app in applications" :key="app._id">
+                        <article style="display: flex; flex-direction: column; padding: 1rem;">
+                            <div style="flex: 1;">
+                                <strong x-text="app.name"></strong>
+                                <p x-show="app.description" class="text-muted" x-text="app.description"
+                                    style="margin: 0.5rem 0;"></p>
+                                <div style="margin-top: 0.75rem; font-size: 0.85rem;">
+                                    <p style="margin: 0.25rem 0;"><strong>Database:</strong> <code
+                                            x-text="app.databaseName"></code></p>
+                                    <p x-show="app.clerkIssuerId" style="margin: 0.25rem 0;"><strong>Clerk:</strong>
+                                        <small style="word-break: break-all;" x-text="app.clerkIssuerId"></small>
+                                    </p>
+                                    <p style="margin: 0.25rem 0; color: var(--pico-muted-color);"><small>Created: <span
+                                                x-text="new Date(app.createdAt).toLocaleDateString()"></span></small>
+                                    </p>
+                                </div>
+                            </div>
+                            <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
+                                <button @click="editApplication(app)" class="contrast" style="flex: 1;">Edit</button>
+                            </div>
+                        </article>
+                    </template>
+                    <p x-show="applications.length === 0" class="empty-state">No applications yet. Create your first
+                        application!</p>
+                </div>
+
+            </div>
+
+            <!-- Tenants View -->
+            <div x-show="currentView === 'tenants'">
+                <hgroup>
+                    <h2>Tenants</h2>
+                    <p>Manage all tenant organizations in the couch-sitter database</p>
+                </hgroup>
+
+
+                <!-- All Tenants -->
+                <div>
+                    <div
+                        style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem; margin-top: 2rem;">
+                        <h3 style="margin: 0;">All Tenants</h3>
+                        <button @click="openCreateTenantDialog()">+ Add Tenant</button>
+                    </div>
+
+                    <!-- Add/Edit Tenant Dialog -->
+                    <dialog :open="showAddTenant">
+                        <article style="display: flex; flex-direction: column; height: auto;">
+                            <header style="display: flex; align-items: center; gap: 1rem;">
+                                <a href="#" @click.prevent="cancelTenantEdit()"
+                                    style="font-size: 1.5rem; text-decoration: none;">←</a>
+                                <h3 style="margin: 0;" x-text="editingTenant ? 'Edit Tenant' : 'Add Tenant'"></h3>
+                            </header>
+                            <div style="flex: 1; overflow-y: auto; padding: 0 var(--pico-spacing);">
+                                <label>
+                                    Tenant Name
+                                    <input type="text" x-model="newTenant.name"
+                                        placeholder="e.g., 'Organization A', 'Team One'" />
+                                    <small>The name of this tenant/organization</small>
+                                </label>
+
+                                <label>
+                                    Description
+                                    <input type="text" x-model="newTenant.description"
+                                        placeholder="Optional description" />
+                                    <small>Optional description</small>
+                                </label>
+
+                                <!-- Additional read‑only fields for existing tenant -->
+                                <template x-if="editingTenant">
+                                    <div>
+                                        <label>
+                                            Tenant ID
+                                            <input type="text" :value="editingTenant._id" disabled />
+                                        </label>
+                                        <label>
+                                            Type
+                                            <input type="text" :value="editingTenant.type" disabled />
+                                        </label>
+                                        <label>
+                                            Application ID
+                                            <input type="text" :value="editingTenant.applicationId" disabled />
+                                        </label>
+                                        <label>
+                                            User ID
+                                            <input type="text" :value="editingTenant.userId" disabled />
+                                        </label>
+                                        <label>
+                                            User IDs (JSON)
+                                            <textarea :value="JSON.stringify(editingTenant.userIds)"
+                                                disabled></textarea>
+                                        </label>
+                                        <label>
+                                            Is Personal
+                                            <input type="text" :value="editingTenant.isPersonal" disabled />
+                                        </label>
+                                        <label>
+                                            Created At
+                                            <input type="text" :value="editingTenant.createdAt" disabled />
+                                        </label>
+                                        <label>
+                                            Metadata (JSON)
+                                            <textarea :value="JSON.stringify(editingTenant.metadata)"
+                                                disabled></textarea>
+                                        </label>
+                                    </div>
+                                </template>
+                            </div>
+                            <footer
+                                style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+                                <button x-show="editingTenant" @click="deleteTenant(editingTenant._id)"
+                                    class="secondary outline"
+                                    style="background: var(--pico-del-color, #c0392b); color: white; margin: 0;">Delete</button>
+                                <div style="display: flex; gap: 0.5rem;">
+                                    <button @click="cancelTenantEdit()" class="secondary outline"
+                                        style="margin: 0;">Cancel</button>
+                                    <button @click="saveTenant()" style="margin: 0;">Save</button>
+                                </div>
+                            </footer>
+                        </article>
+                    </dialog>
+
+                    <!-- Tenants Table -->
+                    <div style="overflow-x: auto;">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Name</th>
+                                    <th>Description</th>
+                                    <th>Application ID</th>
+                                    <th>Created</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="tenant in tenants" :key="tenant._id">
+                                    <tr>
+                                        <td><strong x-text="tenant.name"></strong></td>
+                                        <td x-text="tenant.description || '-'"></td>
+                                        <td x-text="tenant.applicationId || '-'"></td>
+                                        <td style="font-size: 0.9rem;"
+                                            x-text="new Date(tenant.createdAt).toLocaleDateString()"></td>
+                                        <td>
+                                            <div style="display: flex; gap: 0.5rem;">
+                                                <button @click="editTenant(tenant)" class="contrast"
+                                                    style="padding: 0.375rem 0.75rem; font-size: 0.85rem;">Edit</button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <p x-show="tenants.length === 0" class="empty-state">No tenants yet. Create your first
+                            tenant!</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Users View -->
+            <div x-show="currentView === 'users'">
+                <hgroup>
+                    <h2>Users</h2>
+                    <p>Manage user accounts and their personal tenants</p>
+                </hgroup>
+
+                <!-- Application Selector -->
+                <div style="margin-bottom: 2rem;">
+                    <label>
+                        Select Application:
+                        <select @change="filterUsersByApplication($event.target.value)" style="width: 250px;">
+                            <option value="">Choose an application...</option>
+                            <template x-for="app in applications" :key="app._id">
+                                <option :value="app._id" x-text="app.name"></option>
+                            </template>
+                        </select>
+                    </label>
+                </div>
+
+                <!-- User Management (only show when app selected) -->
+                <template x-if="userApplicationFilter">
+                    <!-- Add User Button -->
+                    <div
+                        style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem; margin-top: 2rem;">
+                        <h3 style="margin: 0;">Users for <span
+                                x-text="getApplicationName(userApplicationFilter)"></span></h3>
+                        <button @click="openCreateUserDialog()">+ Add User</button>
+                    </div>
+
+                    <!-- Add/Edit User Dialog -->
+                    <dialog :open="showAddUser">
+                        <article style="display: flex; flex-direction: column; height: auto;">
+                            <header style="display: flex; align-items: center; gap: 1rem;">
+                                <a href="#" @click.prevent="cancelUserEdit()"
+                                    style="font-size: 1.5rem; text-decoration: none;">←</a>
+                                <h3 style="margin: 0;" x-text="editingUser ? 'Edit User' : 'Add User'"></h3>
+                            </header>
+                            <div style="flex: 1; overflow-y: auto; padding: 0 var(--pico-spacing);">
+                                <label>
+                                    Email
+                                    <input type="email" x-model="newUser.email" placeholder="user@example.com"
+                                        :disabled="editingUser" style="background-color: var(--pico-muted-color);" />
+                                    <small x-show="editingUser">Email cannot be changed</small>
+                                </label>
+
+                                <label>
+                                    Name
+                                    <input type="text" x-model="newUser.name" placeholder="User Name" />
+                                    <small>Display name for this user</small>
+                                </label>
+
+                                <label x-show="editingUser">
+                                    Personal Tenant:
+                                    <input type="text" :value="editingUser ? editingUser.personalTenantId : ''" disabled
+                                        style="background-color: var(--pico-muted-color);" />
+                                    <small>Created automatically when user is added</small>
+                                </label>
+                            </div>
+                            <footer
+                                style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+                                <button x-show="editingUser" @click="deleteUser(editingUser._id)"
+                                    class="secondary outline"
+                                    style="background: var(--pico-del-color, #c0392b); color: white; margin: 0;">Delete</button>
+                                <div style="display: flex; gap: 0.5rem;">
+                                    <button @click="cancelUserEdit()" class="secondary outline"
+                                        style="margin: 0;">Cancel</button>
+                                    <button @click="saveUser()" style="margin: 0;">Save</button>
+                                </div>
+                            </footer>
+                        </article>
+                    </dialog>
+
+                    <!-- Users Table -->
+                    <div style="overflow-x: auto;">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Name</th>
+                                    <th>Email</th>
+                                    <th>Personal Tenant</th>
+                                    <th>Created</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="user in users" :key="user._id">
+                                    <tr>
+                                        <td><strong x-text="user.name"></strong></td>
+                                        <td x-text="user.email"></td>
+                                        <td style="font-size: 0.9rem;">
+                                            <code x-text="user.personalTenantId"></code>
+                                        </td>
+                                        <td style="font-size: 0.9rem;"
+                                            x-text="new Date(user.createdAt).toLocaleDateString()"></td>
+                                        <td>
+                                            <div style="display: flex; gap: 0.5rem;">
+                                                <button @click="editUser(user)" class="contrast"
+                                                    style="padding: 0.375rem 0.75rem; font-size: 0.85rem;">Edit</button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <p x-show="users.length === 0" class="empty-state">No users found. Create your first user!</p>
+                    </div>
+                </template>
+
+                <p x-show="!userApplicationFilter && applications.length > 0" class="empty-state">Select an application
+                    above to view and manage its users.</p>
+            </div>
+
+            <!-- Settings View (Admin/Setup) -->
+            <div x-show="currentView === 'settings'" x-data="{ settingsTab: 'options' }">
+                <hgroup>
+                    <h2>Settings</h2>
+                    <p>Application configuration and management</p>
+                </hgroup>
+
+                <div role="group" class="tab-buttons">
+                    <button @click="settingsTab = 'options'" :class="settingsTab === 'options' ? '' : 'outline'">
+                        Options
+                    </button>
+                    <button @click="settingsTab = 'trash'" :class="settingsTab === 'trash' ? '' : 'outline'">
+                        🗑️ Trash
+                    </button>
+                </div>
+
+                <!-- Options Section -->
+                <section x-show="settingsTab === 'options'">
+                    <h3>Application Options</h3>
+
+                    <div style="margin-top: 2rem;">
+                        <h4>Local Storage</h4>
+                        <p class="text-muted">Application data is stored locally in your browser. Use the sync settings
+                            below to backup to a CouchDB server.</p>
+                    </div>
+
+                    <div style="margin-top: 2rem;">
+                        <h4>Sync Settings</h4>
+                        <label>
+                            Sync Proxy URL
+                            <input type="url" x-model="options.couchDbUrl" @change="saveOptions()"
+                                placeholder="https://username:password@your-couchdb-proxy.com" />
+                            <small class="text-muted">
+                                Optional: URL for the CouchDB proxy server.
+                                Format: <code>https://username:password@server.com</code><br>
+                                The app will automatically connect to the <code>couch-sitter</code> database.
+                            </small>
+                        </label>
+
+                        <div x-show="options.couchDbUrl" style="margin-top: 1rem;">
+                            <div
+                                style="display: flex; align-items: center; gap: 1rem; padding: 1rem; background: var(--pico-form-element-background-color); border-radius: var(--pico-border-radius);">
+                                <div style="flex: 1;">
+                                    <strong>Sync Status:</strong> <span x-text="getSyncStatusText()"></span>
+                                </div>
+                                <button @click="disableSync()" class="secondary outline"
+                                    style="margin: 0;">Disconnect</button>
+                            </div>
+
+                            <div x-show="syncError"
+                                style="margin-top: 1rem; padding: 1rem; background: var(--pico-del-background-color, #ffebee); color: var(--pico-del-color, #c62828); border-radius: var(--pico-border-radius);">
+                                <strong>⚠ Error:</strong> <span x-text="syncError"></span>
+                            </div>
+
+                            <p class="text-muted" style="margin-top: 1rem; font-size: 0.9rem;">
+                                <strong>Note:</strong> Sync is bidirectional and continuous. Changes made here will sync
+                                to the server, and changes from other devices will sync here automatically.
+                            </p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Trash Section -->
+                <section x-show="settingsTab === 'trash'">
+                    <h3>Trash</h3>
+                    <p class="text-muted">Deleted applications and tenants. You can restore them anytime.</p>
+
+                    <!-- Deleted Applications -->
+                    <div x-show="deletedApplications && deletedApplications.length > 0" style="margin-top: 2rem;">
+                        <h4>Deleted Applications</h4>
+                        <div
+                            style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem;">
+                            <template x-for="app in deletedApplications" :key="app._id">
+                                <article style="display: flex; flex-direction: column; padding: 1rem;">
+                                    <div style="flex: 1;">
+                                        <strong x-text="app.name"></strong>
+                                        <p x-show="app.description" class="text-muted" x-text="app.description"
+                                            style="margin: 0.5rem 0;"></p>
+                                        <div style="margin-top: 0.75rem; font-size: 0.85rem;">
+                                            <p style="margin: 0.25rem 0;"><strong>Database:</strong> <code
+                                                    x-text="app.databaseName"></code></p>
+                                            <p style="margin: 0.25rem 0; color: var(--pico-muted-color);">
+                                                <small>Deleted: <span
+                                                        x-text="new Date(app.deletedAt).toLocaleDateString()"></span></small>
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
+                                        <button @click="restoreApplication(app._id)" class="contrast"
+                                            style="flex: 1;">Restore</button>
+                                    </div>
+                                </article>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Deleted Tenants -->
+                    <div x-show="deletedTenants && deletedTenants.length > 0" style="margin-top: 2rem;">
+                        <h4>Deleted Tenants</h4>
+                        <div style="overflow-x: auto;">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Name</th>
+                                        <th>Application</th>
+                                        <th>Deleted</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template x-for="tenant in deletedTenants" :key="tenant._id">
+                                        <tr>
+                                            <td><strong x-text="tenant.name"></strong></td>
+                                            <td x-text="getApplicationName(tenant.applicationId)"></td>
+                                            <td style="font-size: 0.9rem;"
+                                                x-text="new Date(tenant.deletedAt).toLocaleDateString()"></td>
+                                            <td>
+                                                <button @click="restoreTenant(tenant._id)" class="contrast"
+                                                    style="padding: 0.375rem 0.75rem; font-size: 0.85rem;">Restore</button>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Deleted Users -->
+                    <div x-show="deletedUsers && deletedUsers.length > 0" style="margin-top: 2rem;">
+                        <h4>Deleted Users</h4>
+                        <div style="overflow-x: auto;">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Name</th>
+                                        <th>Email</th>
+                                        <th>Deleted</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template x-for="user in deletedUsers" :key="user._id">
+                                        <tr>
+                                            <td><strong x-text="user.name"></strong></td>
+                                            <td x-text="user.email"></td>
+                                            <td style="font-size: 0.9rem;"
+                                                x-text="new Date(user.deletedAt).toLocaleDateString()"></td>
+                                            <td>
+                                                <button @click="restoreUser(user._id)" class="contrast"
+                                                    style="padding: 0.375rem 0.75rem; font-size: 0.85rem;">Restore</button>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div x-show="(!deletedApplications || deletedApplications.length === 0) && (!deletedTenants || deletedTenants.length === 0) && (!deletedUsers || deletedUsers.length === 0)"
+                        class="empty-state">
+                        <p>Your trash is empty!</p>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Confirmation Modal -->
+            <dialog :open="confirmationDialog.isOpen">
+                <article style="display: flex; flex-direction: column; gap: 1rem;">
+                    <header style="margin: 0;">
+                        <h3 style="margin: 0;" x-text="confirmationDialog.title"></h3>
+                    </header>
+                    <p x-text="confirmationDialog.message" style="margin: 0;"></p>
+                    <footer style="display: flex; justify-content: flex-end; gap: 0.5rem; margin: 0;">
+                        <button @click="confirmDialogAction(false)" class="secondary outline" style="margin: 0;">
+                            <span x-text="confirmationDialog.cancelText"></span>
+                        </button>
+                        <button @click="confirmDialogAction(true)"
+                            :style="confirmationDialog.isDangerous ? 'background: var(--pico-del-color, #c62828); color: white; margin: 0;' : 'margin: 0;'">
+                            <span x-text="confirmationDialog.confirmText"></span>
+                        </button>
+                    </footer>
+                </article>
+            </dialog>
+
+            <!-- Snackbar (Undo Notification) -->
+            <div x-show="snackbar.isOpen"
+                style="position: fixed; bottom: 1rem; left: 1rem; right: 1rem; max-width: 400px; background: var(--pico-form-element-background-color); border: 1px solid var(--pico-form-element-border-color); border-radius: var(--pico-border-radius); padding: 1rem; display: flex; align-items: center; gap: 1rem; z-index: 1000; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+                <span x-text="snackbar.message" style="flex: 1; font-size: 0.9rem;"></span>
+                <button @click="snackbarUndo()" class="secondary outline"
+                    style="margin: 0; white-space: nowrap; padding: 0.375rem 0.75rem; font-size: 0.85rem;">
+                    Undo
+                </button>
+                <button @click="dismissSnackbar()" class="secondary outline"
+                    style="margin: 0; padding: 0.375rem 0.5rem; font-size: 0.85rem; color: var(--pico-muted-color); border: none; background: transparent; cursor: pointer;">
+                    ✕
+                </button>
+            </div>
+        </main>
+    </div>
+</body>
+
+</html>
