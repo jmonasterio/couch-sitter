@@ -635,7 +635,7 @@ const DB = {
         }
     },
 
-    async addUser(user) {
+    async addUser(user, applicationId) {
         try {
             // Create personal tenant first
             const personalTenantId = 'tenant_' + Date.now();
@@ -644,7 +644,7 @@ const DB = {
                 type: 'tenant',
                 name: (user.name || user.email) + ' (Personal)',
                 description: 'Personal tenant',
-                applicationId: null,
+                applicationId: applicationId || null,
                 isPersonal: true,
                 userId: null, // Will be set after user is created
                 createdAt: new Date().toISOString()

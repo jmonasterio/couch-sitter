@@ -41,7 +41,7 @@ document.addEventListener('alpine:init', () => {
             email: '',
             name: ''
         },
-        userApplicationFilter: null,
+        tenantApplicationFilter: null,
 
         // Confirmation dialogs
         confirmationDialog: {
@@ -75,6 +75,21 @@ document.addEventListener('alpine:init', () => {
             if (this.options.couchDbUrl) {
                 await this.enableSync();
             }
+
+            // Listen for sync changes to update UI
+            window.addEventListener('db-sync-change', async (e) => {
+                const info = e.detail.info;
+                if (info && info.direction === 'pull') {
+                    console.log('Remote changes received, reloading data...');
+                    // Reload all data to reflect remote changes
+                    // We could be more selective based on changed docs, but this is safer for now
+                    await this.loadApplications();
+                    await this.loadAllTenants();
+                    await this.loadUsers();
+                    await this.loadDeletedTenants();
+                    await this.loadDeletedUsers();
+                }
+            });
         },
 
         async loadDeletedTenants() {
@@ -223,8 +238,10 @@ document.addEventListener('alpine:init', () => {
         // Tenant operations
         async loadTenants() {
             try {
-                if (this.selectedApplicationId) {
-                    this.tenants = await DB.getTenantsByApplication(this.selectedApplicationId);
+                if (this.tenantApplicationFilter) {
+                    this.tenants = await DB.getTenantsByApplication(this.tenantApplicationFilter);
+                } else {
+                    this.tenants = await DB.getAllTenants();
                 }
             } catch (err) {
                 console.error('Failed to load tenants:', err);
@@ -244,6 +261,13 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        filterTenantsByApplication(appId) {
+            console.log('filterTenantsByApplication called with:', appId);
+            this.tenantApplicationFilter = appId;
+            console.log('tenantApplicationFilter set to:', this.tenantApplicationFilter);
+            this.loadTenants();
+        },
+
         async selectTenant(id) {
             this.selectedTenantId = id;
             if (id) {
@@ -253,23 +277,28 @@ document.addEventListener('alpine:init', () => {
         },
 
         async saveTenant() {
-            if (!this.selectedTenant.name) {
-                alert('Please enter a tenant name');
+            if (!this.newTenant.name.trim()) {
+                alert('Tenant name is required');
                 return;
             }
 
             try {
-                if (this.selectedTenantId) {
+                if (this.editingTenant) {
                     // Update existing tenant
-                    await DB.updateTenant(this.selectedTenantId, this.selectedTenant);
+                    await DB.updateTenant({
+                        ...this.editingTenant,
+                        name: this.newTenant.name,
+                        description: this.newTenant.description
+                    });
                     this.showSnackbar('Tenant updated successfully', 'success');
                 } else {
-                    // Add new tenant - no application required
-                    await DB.addTenant(this.selectedTenant, null);
+                    // Add new tenant
+                    await DB.addTenant(this.newTenant, this.tenantApplicationFilter);
                     this.showSnackbar('Tenant created successfully', 'success');
                 }
-                this.showTenantModal = false;
-                await this.loadAllTenants();
+
+                await this.loadTenants();
+                this.cancelTenantEdit();
             } catch (err) {
                 console.error('Error saving tenant:', err);
                 alert('Failed to save tenant: ' + err.message);
@@ -313,14 +342,24 @@ document.addEventListener('alpine:init', () => {
                 try {
                     await DB.deleteTenant(id);
                     const tenantName = tenant.name;
-                    await this.loadTenants();
+
+                    if (this.selectedApplicationId) {
+                        await this.loadTenants();
+                    } else {
+                        await this.loadAllTenants();
+                    }
+
                     this.cancelTenantEdit();
 
                     this.showSnackbar(
                         `Deleted tenant "${tenantName}"`,
                         async () => {
                             await DB.restoreTenant(id);
-                            await this.loadTenants();
+                            if (this.selectedApplicationId) {
+                                await this.loadTenants();
+                            } else {
+                                await this.loadAllTenants();
+                            }
                         }
                     );
                 } catch (err) {
@@ -356,11 +395,7 @@ document.addEventListener('alpine:init', () => {
         // User operations
         async loadUsers() {
             try {
-                if (this.userApplicationFilter) {
-                    this.users = await DB.getUsersByApplication(this.userApplicationFilter);
-                } else {
-                    this.users = await DB.getAllUsers();
-                }
+                this.users = await DB.getAllUsers();
                 await this.loadDeletedUsers();
             } catch (err) {
                 console.error('Failed to load users:', err);
@@ -377,17 +412,7 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        filterUsersByApplication(appId) {
-            console.log('filterUsersByApplication called with:', appId);
-            this.userApplicationFilter = appId;
-            console.log('userApplicationFilter set to:', this.userApplicationFilter);
-            this.loadUsers();
-        },
 
-        clearUserFilter() {
-            this.userApplicationFilter = null;
-            this.loadUsers();
-        },
 
         openCreateUserDialog() {
             console.log('openCreateUserDialog called, filter:', this.userApplicationFilter);
@@ -436,7 +461,7 @@ document.addEventListener('alpine:init', () => {
                     });
                 } else {
                     // Create new (personal tenant is created automatically)
-                    await DB.addUser(this.newUser);
+                    await DB.addUser(this.newUser, null);
                 }
 
                 await this.loadUsers();

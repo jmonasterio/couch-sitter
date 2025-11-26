@@ -62,7 +62,7 @@ Couch-Sitter is a single-page admin application for managing multi-application, 
 │              │
 │  Personal:   │
 │  - userId    │ (Reference to owner)
-│  - appId: null│ (Not tied to specific app)
+│  - appId     │ (Tied to database user logged into)
 │  - isPersonal│ = true
 └──────────────┘
 ```
@@ -110,19 +110,23 @@ All documents use timestamps in IDs to ensure uniqueness:
 
 #### Tenant Documents (Personal)
 
+Personal tenants are auto-created by the JWT proxy when a user first authenticates to an application. Each user gets one personal tenant per application they use.
+
 ```javascript
 {
   _id: 'tenant_1699000002000',
   type: 'tenant',
   name: 'John Doe (Personal)',
   description: 'Personal tenant',
-  applicationId: null,  // Not tied to app
+  applicationId: 'roady',  // Tied to the database/app they logged into
   isPersonal: true,
   userId: 'user_1699000000500',  // Back-reference to owner
   createdAt: '2024-11-07T12:10:00Z',
   deletedAt: null
 }
 ```
+
+**Note:** Personal tenants created by the proxy have `applicationId` set to the database name (e.g., "roady", "booking", "couch-sitter"). This allows users to have separate personal workspaces for each application they use.
 
 #### User Document
 
@@ -223,18 +227,20 @@ All documents use timestamps in IDs to ensure uniqueness:
 
 ### 6. Global Users, App-Scoped Tenants
 
-**Decision:** Users are global across all apps, tenants are scoped to applications.
+**Decision:** Users are global across all apps, but each user gets a personal tenant scoped to each application they use.
 
 **Rationale:**
-- User might work across multiple applications
-- Personal tenant is global (not app-scoped)
-- Reflects real-world scenario: same person in multiple orgs
-- Filter users by app based on their tenant memberships
+- User might work across multiple applications (Roady, Booking, etc.)
+- Each personal tenant is scoped to a specific application
+- Reflects real-world scenario: same person works in multiple contexts
+- Allows users to create additional shared tenants within each app
+- Personal tenant for "roady" is separate from personal tenant for "booking"
 
 **Implementation:**
-- `DB.getAllUsers()` returns all users
-- `DB.getUsersByApplication(appId)` filters by app's tenants
-- User.tenantIds contains mix of personal and app-specific tenants
+- Personal tenants have `applicationId` set to the database name they belong to
+- `DB.getAllUsers()` returns all users across all applications
+- `DB.getUsersByApplication(appId)` filters users by their tenant memberships
+- User.tenantIds contains personal tenants (one per app) and shared tenants they've joined
 
 ### 7. Timestamp-Based IDs
 
