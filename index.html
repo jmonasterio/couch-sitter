@@ -106,7 +106,8 @@
 
     <!-- Service Worker Registration -->
     <script>
-        if ('serviceWorker' in navigator) {
+        // Only register service worker in production (not on localhost)
+        if ('serviceWorker' in navigator && !window.location.hostname.includes('localhost')) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('/sw.js')
                     .then(registration => {
@@ -116,6 +117,8 @@
                         console.log('ServiceWorker registration failed:', error);
                     });
             });
+        } else if (window.location.hostname.includes('localhost')) {
+            console.log('🔧 Development mode: Service Worker disabled');
         }
     </script>
 </head>
@@ -185,6 +188,15 @@
                                     placeholder="https://issuer.clerk.accounts.dev" />
                                 <small>Clerk JWT issuer URL for this app (optional)</small>
                             </label>
+
+                            <label>
+                                Clerk Secret Key
+                                <input type="password" x-model="newApplication.clerkSecretKey"
+                                    placeholder="sk_test_..." />
+                                <small>Clerk Secret Key for backend API access (sk_test_... or sk_live_...)</small>
+                            </label>
+
+
                         </div>
                         <footer
                             style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
@@ -319,8 +331,8 @@
                             </div>
                             <footer
                                 style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
-                                <button x-show="editingTenant" @click="deleteTenant(editingTenant._id)"
-                                    class="secondary outline"
+                                <button x-show="editingTenant && editingTenant._id !== 'tenant_couch_sitter_admins'"
+                                    @click="deleteTenant(editingTenant._id)" class="secondary outline"
                                     style="background: var(--pico-del-color, #c0392b); color: white; margin: 0;">Delete</button>
                                 <div style="display: flex; gap: 0.5rem;">
                                     <button @click="cancelTenantEdit()" class="secondary outline"
@@ -348,7 +360,7 @@
                                     <tr>
                                         <td><strong x-text="tenant.name"></strong></td>
                                         <td x-text="tenant.description || '-'"></td>
-                                        <td x-text="tenant.applicationId || '-'"></td>
+                                        <td x-text="getApplicationName(tenant.applicationId)"></td>
                                         <td style="font-size: 0.9rem;"
                                             x-text="new Date(tenant.createdAt).toLocaleDateString()"></td>
                                         <td>
@@ -391,9 +403,8 @@
                         <div style="flex: 1; overflow-y: auto; padding: 0 var(--pico-spacing);">
                             <label>
                                 Email
-                                <input type="email" x-model="newUser.email" placeholder="user@example.com"
-                                    :disabled="editingUser" style="background-color: var(--pico-muted-color);" />
-                                <small x-show="editingUser">Email cannot be changed</small>
+                                <input type="email" x-model="newUser.email" placeholder="user@example.com" />
+                                <small>Email address for this user</small>
                             </label>
 
                             <label>
@@ -429,7 +440,8 @@
                             <tr>
                                 <th>Name</th>
                                 <th>Email</th>
-                                <th>Personal Tenant</th>
+                                <th>Applications</th>
+                                <th>Tenants</th>
                                 <th>Created</th>
                                 <th>Actions</th>
                             </tr>
@@ -439,8 +451,23 @@
                                 <tr>
                                     <td><strong x-text="user.name"></strong></td>
                                     <td x-text="user.email"></td>
-                                    <td style="font-size: 0.9rem;">
-                                        <code x-text="user.personalTenantId"></code>
+                                    <td>
+                                        <div style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
+                                            <template x-for="app in getUserApplications(user)" :key="app">
+                                                <span
+                                                    style="display: inline-block; padding: 0.125rem 0.5rem; background: var(--pico-primary-background); color: var(--pico-primary); border-radius: 4px; font-size: 0.75rem; white-space: nowrap;"
+                                                    x-text="app"></span>
+                                            </template>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <div style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
+                                            <template x-for="tenant in getUserTenants(user)" :key="tenant._id">
+                                                <span
+                                                    style="display: inline-block; padding: 0.125rem 0.5rem; background: var(--pico-secondary-background); color: var(--pico-secondary); border-radius: 4px; font-size: 0.75rem; white-space: nowrap;"
+                                                    x-text="tenant.name"></span>
+                                            </template>
+                                        </div>
                                     </td>
                                     <td style="font-size: 0.9rem;"
                                         x-text="new Date(user.createdAt).toLocaleDateString()"></td>
@@ -486,16 +513,7 @@
 
                     <div style="margin-top: 2rem;">
                         <h4>Sync Settings</h4>
-                        <label>
-                            Sync Proxy URL
-                            <input type="url" x-model="options.couchDbUrl" @change="saveOptions()"
-                                placeholder="https://username:password@your-couchdb-proxy.com" />
-                            <small class="text-muted">
-                                Optional: URL for the CouchDB proxy server.
-                                Format: <code>https://username:password@server.com</code><br>
-                                The app will automatically connect to the <code>couch-sitter</code> database.
-                            </small>
-                        </label>
+                        <!-- Sync URL is now managed automatically -->
 
                         <div x-show="options.couchDbUrl" style="margin-top: 1rem;">
                             <div

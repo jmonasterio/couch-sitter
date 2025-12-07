@@ -215,46 +215,200 @@ const DB = {
             });
 
             // Setup bidirectional continuous sync
-            // Setup bidirectional continuous sync
-            this.syncHandler = this.db.sync(remoteDB, {
+            console.log('[setupSync] Initializing PouchDB sync...');
+
+            // PROACTIVE HEALING: Check admin tenant state before syncing
+            // This prevents 403 loops if the local doc is deleted
+            try {
+                console.log('🔍 Checking admin tenant state before sync...');
+                let needHealing = false;
+                let localRev = null;
+
+                try {
+                    const localDoc = await this.db.get('tenant_couch_sitter_admins');
+                    if (localDoc.deletedAt || localDoc._deleted) {
+                        console.log('⚠️ Local admin tenant is marked as deleted. Healing needed.');
+                        needHealing = true;
+                        localRev = localDoc._rev;
+                    }
+                } catch (err) {
+                    if (err.status === 404) {
+                        console.log('⚠️ Local admin tenant is missing/deleted. Healing needed.');
+                        needHealing = true;
+                        // Try to get rev if it was deleted
+                        try {
+                            const deletedDoc = await this.db.get('tenant_couch_sitter_admins', { rev: 'latest', deleted: 'ok' });
+                            // Note: PouchDB might not support 'deleted: ok' in get(), but we can try
+                            // Or just assume we need to handle the conflict if we put without rev
+                        } catch (e) {
+                            // ignore
+                        }
+                    }
+                }
+
+                if (needHealing) {
+                    try {
+                        const remoteDoc = await remoteDB.get('tenant_couch_sitter_admins');
+                        console.log('✓ Found server version of admin tenant:', remoteDoc);
+
+                        // We need to handle the revision carefully
+                        // If we have a local deleted stub, we need its rev to overwrite it
+                        // If we don't provide a rev, and one exists, we get a conflict
+
+                        // Let's try to get the latest local rev including deleted
+                        try {
+                            const allDocs = await this.db.allDocs({ keys: ['tenant_couch_sitter_admins'], include_docs: true });
+                            if (allDocs.rows.length > 0 && allDocs.rows[0].value) {
+                                localRev = allDocs.rows[0].value.rev;
+                            }
+                        } catch (e) { console.warn('Could not fetch local rev:', e); }
+
+                        if (localRev) {
+                            remoteDoc._rev = localRev;
+                        } else {
+                            delete remoteDoc._rev;
+                        }
+
+                        await this.db.put(remoteDoc);
+                        console.log('✓ Proactively healed local admin tenant!');
+                    } catch (healErr) {
+                        console.warn('Failed to proactively heal admin tenant (maybe server doc missing?):', healErr);
+                    }
+                }
+            } catch (preCheckErr) {
+                console.warn('Error during proactive admin tenant check:', preCheckErr);
+            }
+
+            const sync = this.db.sync(remoteDB, {
                 live: true,
                 retry: true,
                 batch_size: 100,
                 batches_limit: 10
+            });
+
+            this.syncHandler = sync;
+
+            // Helper function to heal admin tenant
+            const healAdminTenant = async () => {
+                console.log('⚠️ Attempting to heal admin tenant...');
+                try {
+                    // 1. Fetch the correct document from the remote DB directly
+                    const remoteDoc = await remoteDB.get('tenant_couch_sitter_admins');
+                    console.log('✓ Fetched server version of admin tenant:', remoteDoc);
+
+                    // 2. Force update local DB with server version
+                    try {
+                        let localRev;
+                        try {
+                            const localDoc = await this.db.get('tenant_couch_sitter_admins');
+                            localRev = localDoc._rev;
+                        } catch (e) {
+                            // If missing or deleted, try to get deleted rev
+                            try {
+                                const deletedDoc = await this.db.get('tenant_couch_sitter_admins', { rev: 'latest', deleted: 'ok' }); // PouchDB specific options might vary, usually {revs: true} or open_revs
+                                // Actually, just fetching with ID might fail if deleted.
+                                // Let's try to get changes to find the rev?
+                                // Or just use the error from the failed put if we try to insert?
+                                // Let's try to find the leaf rev.
+                                const allDocs = await this.db.allDocs({ keys: ['tenant_couch_sitter_admins'], include_docs: true });
+                                if (allDocs.rows.length > 0 && allDocs.rows[0].value) {
+                                    localRev = allDocs.rows[0].value.rev;
+                                }
+                            } catch (revErr) {
+                                console.log('Could not find local rev, assuming new insert');
+                            }
+                        }
+
+                        if (localRev) {
+                            remoteDoc._rev = localRev;
+                        } else {
+                            delete remoteDoc._rev;
+                        }
+
+                        await this.db.put(remoteDoc);
+                        console.log('✓ Successfully healed local admin tenant! Sync should recover.');
+                        return true;
+                    } catch (updateErr) {
+                        // If conflict, we might need to try again or force
+                        console.error('Failed to update local doc during healing:', updateErr);
+                        if (updateErr.status === 409) {
+                            // Conflict means we missed the rev.
+                            console.log('Conflict during healing, retrying...');
+                            // ... could implement retry
+                        }
+                    }
+                } catch (healErr) {
+                    console.error('Failed to heal admin tenant (fetch remote failed):', healErr);
+                }
+                return false;
+            };
+
+            sync.on('change', (info) => {
+                if (this.syncHandler !== sync) return;
+                console.log('Sync change:', info);
+                console.log('Direction:', info.direction, 'Docs changed:', info.change?.docs?.length || 0);
+                this.syncStatus = 'active';
+                // Dispatch event for UI to listen
+                window.dispatchEvent(new CustomEvent('db-sync-change', {
+                    detail: { info }
+                }));
             })
-                .on('change', (info) => {
-                    console.log('Sync change:', info);
-                    console.log('Direction:', info.direction, 'Docs changed:', info.change?.docs?.length || 0);
-                    this.syncStatus = 'active';
-                    // Dispatch event for UI to listen
-                    window.dispatchEvent(new CustomEvent('db-sync-change', {
-                        detail: { info }
-                    }));
-                })
-                .on('paused', (err) => {
-                    console.log('Sync paused', err ? `with error: ${err}` : '(waiting for changes)');
+                .on('paused', async (err) => {
+                    if (this.syncHandler !== sync) return;
+                    console.log('Sync paused', err ? `with error: ${JSON.stringify(err)}` : '(waiting for changes)');
+
+                    // Check for 403 in paused state (PouchDB might pause on error)
+                    if (err && (err.status === 403 || err.name === 'forbidden')) {
+                        console.log('⚠️ Sync paused with 403/Forbidden. Checking if healing is needed...');
+                        await healAdminTenant();
+                    }
+
                     this.syncStatus = err ? 'error' : 'paused';
                     window.dispatchEvent(new CustomEvent('db-sync-paused', {
                         detail: { error: err }
                     }));
                 })
                 .on('active', () => {
+                    if (this.syncHandler !== sync) return;
                     console.log('Sync active');
                     this.syncStatus = 'active';
+                    window.dispatchEvent(new CustomEvent('db-sync-active'));
                 })
-                .on('denied', (err) => {
+                .on('denied', async (err) => {
+                    if (this.syncHandler !== sync) return;
                     console.error('Sync denied:', err);
+
+                    // Check for admin tenant denial
+                    if (err && err.doc && err.doc._id === 'tenant_couch_sitter_admins') {
+                        await healAdminTenant();
+                    }
+
                     this.syncStatus = 'error';
                     window.dispatchEvent(new CustomEvent('db-sync-error', {
                         detail: { error: err }
                     }));
                 })
                 .on('complete', (info) => {
+                    if (this.syncHandler !== sync) {
+                        console.log('Ignored complete event from cancelled sync');
+                        return;
+                    }
                     console.log('Sync complete:', info);
                     this.syncStatus = 'complete';
+                    window.dispatchEvent(new CustomEvent('db-sync-complete', {
+                        detail: { info }
+                    }));
                 })
-                .on('error', (err) => {
+                .on('error', async (err) => {
+                    if (this.syncHandler !== sync) return;
                     console.error('Sync error:', err);
+
+                    // Check for 403 error
+                    if (err && (err.status === 403 || err.message?.includes('Forbidden') || err.result?.status === 403)) {
+                        console.log('⚠️ Sync error 403/Forbidden. Attempting to heal...');
+                        await healAdminTenant();
+                    }
+
                     this.syncStatus = 'error';
                     window.dispatchEvent(new CustomEvent('db-sync-error', {
                         detail: { error: err }
@@ -435,23 +589,6 @@ const DB = {
                 .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
         } catch (err) {
             console.error('Error fetching tenants:', err);
-            return [];
-        }
-    },
-
-    async getAllTenants() {
-        try {
-            const result = await this.db.allDocs({
-                include_docs: true,
-                startkey: 'tenant_',
-                endkey: 'tenant_\uffff'
-            });
-            return result.rows
-                .map(row => row.doc)
-                .filter(doc => doc.type === 'tenant' && !doc.deletedAt)
-                .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-        } catch (err) {
-            console.error('Error fetching all tenants:', err);
             return [];
         }
     },

@@ -4,23 +4,38 @@ This document outlines the architecture, design decisions, and data relationship
 
 ## System Overview
 
-Couch-Sitter is a single-page admin application for managing multi-application, multi-tenant CouchDB environments. It follows a local-first architecture with optional server sync.
+Couch-Sitter is a single-page admin application for managing multi-application, multi-tenant CouchDB environments. **All users and tenants** are stored centrally in the `couch-sitter` database, while application databases (roady, booking, etc.) contain only business data with `tenant_id` references.
 
 ```
-┌─────────────────────────────────────┐
-│    Couch-Sitter (Browser)           │
-│  ┌────────────────────────────────┐ │
-│  │ Alpine.js UI (app.js)          │ │
-│  ├────────────────────────────────┤ │
-│  │ PouchDB Database Layer (db.js) │ │
-│  ├────────────────────────────────┤ │
-│  │ IndexedDB (Local Storage)       │ │
-│  └────────────────────────────────┘ │
-│              ↕ (Optional Sync)       │
-│  ┌────────────────────────────────┐ │
-│  │ CouchDB Server (/couch-sitter) │ │
-│  └────────────────────────────────┘ │
-└─────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────┐
+│   Couch-Sitter (Browser Admin UI)                             │
+│  ┌──────────────────────────────────────────────────────────┐ │
+│  │ Alpine.js UI (app.js)                                    │ │
+│  ├──────────────────────────────────────────────────────────┤ │
+│  │ PouchDB Database Layer (db.js)                           │ │
+│  ├──────────────────────────────────────────────────────────┤ │
+│  │ IndexedDB (Local Storage)                                 │ │
+│  └──────────────────────────────────────────────────────────┘ │
+│              ↕ (Sync to central registry)                      │
+│  ┌──────────────────────────────────────────────────────────┐ │
+│  │ CouchDB Server (/couch-sitter) - Central Registry        │ │
+│  │ • All Users, Tenants, Applications                        │ │
+│  └──────────────────────────────────────────────────────────┘ │
+└───────────────────────────────────────────────────────────────┘
+
+┌───────────────────────────────────────────────────────────────┐
+│   Application Databases (Roady, Booking, etc.)                │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌─────────────┐ │
+│  │ roady Database   │  │ booking Database │  │ other DBs...│ │
+│  ├──────────────────┤  ├──────────────────┤  ├─────────────┤ │
+│  │ Business Data:   │  │ Business Data:   │  │ ...         │ │
+│  │ • Gigs           │  │ • Reservations   │  │             │ │
+│  │ • Equipment      │  │ • Venues         │  │             │ │
+│  │ (tenant_id refs) │  │ (tenant_id refs) │  │             │ │
+│  └──────────────────┘  └──────────────────┘  └─────────────┘ │
+│              ↑────────────────────────────────────────────────│
+│              References to tenants in couch-sitter DB          │
+└───────────────────────────────────────────────────────────────┘
 ```
 
 ## Data Model

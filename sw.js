@@ -1,31 +1,16 @@
-// Service Worker
-const CACHE_NAME = 'roady-v1';
-const RUNTIME_CACHE = 'roady-runtime';
+// Service Worker - Network-First Strategy
+// Works great for both development and production!
+// No manual version bumping needed - always fetches latest from network
 
-// Files to cache on install
-const PRECACHE_URLS = [
-  '/',
-  '/index.html',
-  '/css/styles.css',
-  '/js/app.js',
-  '/js/db.js',
-  '/manifest.json',
-  // CDN resources
-  'https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css',
-  'https://cdn.jsdelivr.net/npm/pouchdb@8.0.1/dist/pouchdb.min.js',
-  'https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js'
-];
+const CACHE_NAME = 'couch-sitter-v1';
+const RUNTIME_CACHE = 'couch-sitter-runtime';
 
-// Install event - cache assets
+// Install - activate immediately
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting())
-  );
+  self.skipWaiting();
 });
 
-// Activate event - clean up old caches
+// Activate - clean up old caches and take control
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
@@ -40,73 +25,37 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Fetch event - serve from cache, fallback to network
+// Fetch - Network first, cache fallback (best for development!)
 self.addEventListener('fetch', event => {
-  // Skip cross-origin requests
+  // Skip cross-origin requests except CDN
   if (!event.request.url.startsWith(self.location.origin) &&
-      !event.request.url.includes('cdn.jsdelivr.net')) {
+    !event.request.url.includes('cdn.jsdelivr.net')) {
     return;
   }
 
   event.respondWith(
-    caches.match(event.request)
-      .then(cachedResponse => {
-        if (cachedResponse) {
-          return cachedResponse;
+    fetch(event.request)
+      .then(response => {
+        // Cache successful responses for offline use
+        if (response && response.status === 200) {
+          const responseToCache = response.clone();
+          caches.open(RUNTIME_CACHE)
+            .then(cache => cache.put(event.request, responseToCache));
         }
-
-        return caches.open(RUNTIME_CACHE)
-          .then(cache => {
-            return fetch(event.request)
-              .then(response => {
-                // Cache successful responses
-                if (response && response.status === 200) {
-                  cache.put(event.request, response.clone());
-                }
-                return response;
-              });
-          });
+        return response;
       })
       .catch(() => {
-        // Offline fallback for navigation requests
-        if (event.request.mode === 'navigate') {
-          return caches.match('/index.html');
-        }
+        // Network failed, try cache
+        return caches.match(event.request)
+          .then(cachedResponse => {
+            if (cachedResponse) {
+              return cachedResponse;
+            }
+            // Offline fallback for navigation
+            if (event.request.mode === 'navigate') {
+              return caches.match('/index.html');
+            }
+          });
       })
-  );
-});
-
-// Background sync for future features
-self.addEventListener('sync', event => {
-  if (event.tag === 'sync-gigs') {
-    event.waitUntil(syncGigs());
-  }
-});
-
-async function syncGigs() {
-  // Placeholder for future sync functionality
-  console.log('Background sync triggered');
-}
-
-// Push notifications for future features
-self.addEventListener('push', event => {
-  const options = {
-    body: event.data ? event.data.text() : 'New notification',
-    icon: '/icons/icon-192x192.png',
-    badge: '/icons/icon-72x72.png',
-    vibrate: [200, 100, 200]
-  };
-
-  event.waitUntil(
-    self.registration.showNotification('Roady', options)
-  );
-});
-
-// Notification click handler
-self.addEventListener('notificationclick', event => {
-  event.notification.close();
-
-  event.waitUntil(
-    clients.openWindow('/')
   );
 });

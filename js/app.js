@@ -7,6 +7,7 @@ document.addEventListener('alpine:init', () => {
         deletedApplications: [],
         tenants: [],
         deletedTenants: [],
+        tenantMap: new Map(), // O(1) lookup by tenantId
         users: [],
         deletedUsers: [],
         selectedApplicationId: null,
@@ -25,13 +26,15 @@ document.addEventListener('alpine:init', () => {
             couchDbUrl: ''
         },
         syncError: null,
+        syncStatus: 'idle',
 
         // Form data
         newApplication: {
             name: '',
             description: '',
             databaseName: '',
-            clerkIssuerId: ''
+            clerkIssuerId: '',
+            clerkSecretKey: ''
         },
         newTenant: {
             name: '',
@@ -90,6 +93,30 @@ document.addEventListener('alpine:init', () => {
                     await this.loadDeletedUsers();
                 }
             });
+
+            // Listen for sync status changes
+            window.addEventListener('db-sync-change', () => {
+                this.syncStatus = 'active';
+            });
+
+            window.addEventListener('db-sync-paused', (e) => {
+                this.syncStatus = e.detail.error ? 'error' : 'paused';
+            });
+
+            window.addEventListener('db-sync-error', (e) => {
+                console.log('[App] Sync error event:', e.detail);
+                this.syncStatus = 'error';
+            });
+
+            window.addEventListener('db-sync-active', () => {
+                console.log('[App] Sync active event');
+                this.syncStatus = 'active';
+            });
+
+            window.addEventListener('db-sync-complete', (e) => {
+                console.log('[App] Sync complete event:', e.detail);
+                this.syncStatus = 'idle'; // Complete usually means stopped, so idle
+            });
         },
 
         async loadDeletedTenants() {
@@ -106,6 +133,13 @@ document.addEventListener('alpine:init', () => {
                 const saved = await DB.getOptions();
                 if (saved && Object.keys(saved).length > 0) {
                     this.options = saved;
+                }
+
+                // Default sync URL if missing
+                if (!this.options.couchDbUrl) {
+                    console.log('🔧 Setting default CouchDB URL');
+                    this.options.couchDbUrl = 'http://localhost:5985';
+                    await this.saveOptions();
                 }
             } catch (e) {
                 console.error('Failed to load options:', e);
@@ -124,6 +158,16 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        resetNewApplication() {
+            this.newApplication = {
+                name: '',
+                description: '',
+                databaseName: '',
+                clerkIssuerId: '',
+                clerkSecretKey: ''
+            };
+        },
+
         openCreateApplicationDialog() {
             this.editingApplication = null;
             this.resetNewApplication();
@@ -136,7 +180,8 @@ document.addEventListener('alpine:init', () => {
                 name: app.name,
                 description: app.description || '',
                 databaseName: app.databaseName || '',
-                clerkIssuerId: app.clerkIssuerId || ''
+                clerkIssuerId: app.clerkIssuerId || '',
+                clerkSecretKey: app.clerkSecretKey || ''
             };
             this.showAddApplication = true;
         },
@@ -168,7 +213,8 @@ document.addEventListener('alpine:init', () => {
                         name: this.newApplication.name,
                         description: this.newApplication.description,
                         databaseName: this.newApplication.databaseName,
-                        clerkIssuerId: this.newApplication.clerkIssuerId
+                        clerkIssuerId: this.newApplication.clerkIssuerId,
+                        clerkSecretKey: this.newApplication.clerkSecretKey
                     });
                 } else {
                     // Create new
@@ -243,9 +289,18 @@ document.addEventListener('alpine:init', () => {
                 } else {
                     this.tenants = await DB.getAllTenants();
                 }
+
+                // Build lookup map for O(1) tenant name lookups
+                this.tenantMap.clear();
+                this.tenants.forEach(tenant => {
+                    if (tenant._id) {
+                        this.tenantMap.set(tenant._id, tenant.name);
+                    }
+                });
             } catch (err) {
                 console.error('Failed to load tenants:', err);
                 this.tenants = [];
+                this.tenantMap.clear();
             }
             // Always reload all deleted tenants (needed for trash section)
             await this.loadDeletedTenants();
@@ -255,9 +310,18 @@ document.addEventListener('alpine:init', () => {
             try {
                 this.tenants = await DB.getAllTenants();
                 console.log('Loaded all tenants:', this.tenants.length);
+
+                // Build lookup map for O(1) tenant name lookups
+                this.tenantMap.clear();
+                this.tenants.forEach(tenant => {
+                    if (tenant._id) {
+                        this.tenantMap.set(tenant._id, tenant.name);
+                    }
+                });
             } catch (err) {
                 console.error('Failed to load tenants:', err);
                 this.tenants = [];
+                this.tenantMap.clear();
             }
         },
 
@@ -328,6 +392,11 @@ document.addEventListener('alpine:init', () => {
 
 
         async deleteTenant(id) {
+            if (id === 'tenant_couch_sitter_admins') {
+                alert('Cannot delete the Admin Tenant. This is a protected system resource.');
+                return;
+            }
+
             const tenant = this.tenants.find(t => t._id === id);
             if (!tenant) return;
 
@@ -388,8 +457,55 @@ document.addEventListener('alpine:init', () => {
         },
 
         getApplicationName(appId) {
-            const app = this.applications.find(a => a._id === appId);
-            return app ? app.name : 'Unknown';
+            // First try to match by _id
+            let app = this.applications.find(a => a._id === appId);
+            // Fallback: match by databaseName (for legacy tenants using db name as appId)
+            if (!app) {
+                app = this.applications.find(a => a.databaseName === appId);
+            }
+            return app ? app.name : appId || 'Unknown';
+        },
+
+        getTenantName(tenantId) {
+            if (!tenantId) return '-';
+            return this.tenantMap.get(tenantId) || tenantId;
+        },
+
+        getApplicationNameForUser(user) {
+            if (!user || !user.personalTenantId) return '-';
+            const tenant = this.tenants.find(t => t._id === user.personalTenantId);
+            if (!tenant || !tenant.applicationId) return '-';
+            return this.getApplicationName(tenant.applicationId);
+        },
+
+        getUserTenants(user) {
+            try {
+                console.log('getUserTenants called for:', user.name, 'tenantIds:', user.tenantIds);
+                if (!user || !user.tenantIds || !Array.isArray(user.tenantIds)) {
+                    console.log('No valid tenantIds array');
+                    return [];
+                }
+                const userTenants = user.tenantIds
+                    .map(tenantId => this.tenants.find(t => t._id === tenantId))
+                    .filter(tenant => tenant != null);
+                console.log('Found tenants:', userTenants.length);
+                return userTenants;
+            } catch (error) {
+                console.error('Error in getUserTenants:', error);
+                return [];
+            }
+        },
+
+        getUserApplications(user) {
+            try {
+                const tenants = this.getUserTenants(user);
+                if (!Array.isArray(tenants)) return [];
+                const appIds = [...new Set(tenants.map(t => t.applicationId).filter(Boolean))];
+                return appIds.map(appId => this.getApplicationName(appId));
+            } catch (error) {
+                console.error('Error in getUserApplications:', error);
+                return [];
+            }
         },
 
         // User operations
@@ -415,15 +531,9 @@ document.addEventListener('alpine:init', () => {
 
 
         openCreateUserDialog() {
-            console.log('openCreateUserDialog called, filter:', this.userApplicationFilter);
-            if (!this.userApplicationFilter) {
-                alert('Please select an application first');
-                return;
-            }
             this.editingUser = null;
             this.resetNewUser();
             this.showAddUser = true;
-            console.log('Dialog opened');
         },
 
         editUser(user) {
@@ -442,11 +552,11 @@ document.addEventListener('alpine:init', () => {
         },
 
         async saveUser() {
-            if (!this.newUser.email.trim()) {
+            if (!this.newUser.email || !this.newUser.email.trim()) {
                 alert('User email is required');
                 return;
             }
-            if (!this.newUser.name.trim()) {
+            if (!this.newUser.name || !this.newUser.name.trim()) {
                 alert('User name is required');
                 return;
             }
@@ -520,15 +630,6 @@ document.addEventListener('alpine:init', () => {
                 email: '',
                 name: ''
             };
-        },
-
-        async getUserTenants(userId) {
-            try {
-                return await DB.getTenantsForUser(userId);
-            } catch (err) {
-                console.error('Error fetching user tenants:', err);
-                return [];
-            }
         },
 
         // Confirmation dialog helpers
@@ -616,10 +717,10 @@ document.addEventListener('alpine:init', () => {
         },
 
         getSyncStatusText() {
-            if (DB.getSyncStatus() === 'active') return 'Syncing...';
-            if (DB.getSyncStatus() === 'error') return 'Sync Error';
-            if (DB.getSyncStatus() === 'paused') return 'Connected';
-            if (DB.getSyncStatus() === 'idle') return 'Not syncing';
+            if (this.syncStatus === 'active') return 'Syncing...';
+            if (this.syncStatus === 'error') return 'Sync Error';
+            if (this.syncStatus === 'paused') return 'Connected';
+            if (this.syncStatus === 'idle') return 'Not syncing';
             return 'Connected';
         },
 
