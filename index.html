@@ -136,6 +136,8 @@
                         :class="{ active: currentView === 'tenants' }">Tenants</a></li>
                 <li><a href="#" @click.prevent="currentView = 'users'"
                         :class="{ active: currentView === 'users' }">Users</a></li>
+                <li><a href="#" @click.prevent="currentView = 'audit-logs'"
+                        :class="{ active: currentView === 'audit-logs' }">Audit Logs</a></li>
                 <li><a href="#" @click.prevent="currentView = 'settings'"
                         :class="{ active: currentView === 'settings' }">Settings</a></li>
             </ul>
@@ -482,6 +484,119 @@
                         </tbody>
                     </table>
                     <p x-show="users.length === 0" class="empty-state">No users yet. Create your first user!</p>
+                </div>
+            </div>
+
+            <!-- Audit Logs View -->
+            <div x-show="currentView === 'audit-logs'">
+                <hgroup>
+                    <h2>Audit Logs</h2>
+                    <p>View recent authentication events and system activity</p>
+                </hgroup>
+
+                <!-- Filters -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+                    <label>
+                        Filter by Action:
+                        <select @change="auditLogsFilters.action = $event.target.value" style="width: 100%;">
+                            <option value="">All Actions</option>
+                            <option value="login">Login</option>
+                            <option value="tenant_switch">Tenant Switch</option>
+                            <option value="access_denied">Access Denied</option>
+                            <option value="rate_limited">Rate Limited</option>
+                            <option value="token_validation">Token Validation</option>
+                            <option value="auth_request">Auth Request</option>
+                        </select>
+                    </label>
+                    <label>
+                        Filter by Status:
+                        <select @change="auditLogsFilters.status = $event.target.value" style="width: 100%;">
+                            <option value="">All Statuses</option>
+                            <option value="success">Success</option>
+                            <option value="failed">Failed</option>
+                        </select>
+                    </label>
+                    <label>
+                        User ID:
+                        <input type="text" @input="auditLogsFilters.user_id = $event.target.value" 
+                            placeholder="Filter by user ID" style="width: 100%;" />
+                    </label>
+                </div>
+
+                <!-- Loading & Error States -->
+                <div x-show="auditLogsLoading" style="padding: 2rem; text-align: center;">
+                    <p>Loading logs...</p>
+                </div>
+
+                <div x-show="auditLogsError" 
+                    style="padding: 1rem; background: var(--pico-del-background-color, #ffebee); color: var(--pico-del-color, #c62828); border-radius: var(--pico-border-radius); margin-bottom: 1rem;">
+                    <strong>Error:</strong> <span x-text="auditLogsError"></span>
+                </div>
+
+                <!-- Recent Logins Table -->
+                <div x-show="!auditLogsLoading && auditLogs.length > 0" style="overflow-x: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Action</th>
+                                <th>User ID</th>
+                                <th>Tenant ID</th>
+                                <th>Status</th>
+                                <th>IP Address</th>
+                                <th>Endpoint</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="log in auditLogs" :key="log._id">
+                                <tr>
+                                    <td style="font-size: 0.85rem; white-space: nowrap;">
+                                        <time x-text="formatAuditLogTime(log.timestamp)"></time>
+                                    </td>
+                                    <td>
+                                        <span style="display: inline-block; padding: 0.25rem 0.5rem; background: var(--pico-primary-background); color: var(--pico-primary); border-radius: 4px; font-size: 0.75rem; white-space: nowrap;"
+                                            x-text="log.action"></span>
+                                    </td>
+                                    <td style="font-size: 0.85rem; max-width: 150px; overflow: hidden; text-overflow: ellipsis;">
+                                        <code x-text="log.user_id || '-'"></code>
+                                    </td>
+                                    <td style="font-size: 0.85rem; max-width: 150px; overflow: hidden; text-overflow: ellipsis;">
+                                        <code x-text="log.tenant_id || '-'"></code>
+                                    </td>
+                                    <td>
+                                        <span :style="log.status === 'success' ? 'color: var(--pico-form-element-valid-border-color);' : 'color: var(--pico-del-color);'"
+                                            x-text="log.status"></span>
+                                    </td>
+                                    <td style="font-size: 0.85rem;">
+                                        <code x-text="log.ip || '-'"></code>
+                                    </td>
+                                    <td style="font-size: 0.85rem; max-width: 200px; overflow: hidden; text-overflow: ellipsis;">
+                                        <code x-text="log.endpoint || '-'"></code>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div x-show="!auditLogsLoading && auditLogs.length === 0" class="empty-state">
+                    <p>No audit logs found. Check back after some activity occurs.</p>
+                </div>
+
+                <!-- Pagination -->
+                <div x-show="!auditLogsLoading && auditLogs.length > 0" 
+                    style="display: flex; gap: 0.5rem; justify-content: center; margin-top: 1.5rem; align-items: center;">
+                    <button @click="loadAuditLogs(Math.max(0, auditLogsPagination.skip - 50))" class="outline" 
+                        :disabled="auditLogsPagination.skip === 0" style="padding: 0.375rem 0.75rem;">
+                        ← Previous
+                    </button>
+                    <span style="font-size: 0.9rem;">
+                        Showing <span x-text="auditLogsPagination.skip + 1"></span>-<span x-text="Math.min(auditLogsPagination.skip + 50, auditLogsPagination.total)"></span> of <span x-text="auditLogsPagination.total"></span>
+                    </span>
+                    <button @click="loadAuditLogs(auditLogsPagination.skip + 50)" class="outline"
+                        :disabled="auditLogsPagination.skip + 50 >= auditLogsPagination.total" style="padding: 0.375rem 0.75rem;">
+                        Next →
+                    </button>
                 </div>
             </div>
 

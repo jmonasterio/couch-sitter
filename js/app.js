@@ -65,21 +65,50 @@ document.addEventListener('alpine:init', () => {
             timeout: null
         },
 
+        // Audit logs
+        auditLogs: [],
+        auditLogsLoading: false,
+        auditLogsError: null,
+        auditLogsFilters: {
+            action: '',
+            status: '',
+            user_id: ''
+        },
+        auditLogsPagination: {
+            skip: 0,
+            limit: 50,
+            total: 0
+        },
+
         // Initialize
-        async init() {
-            await this.loadOptions();
-            await this.loadApplications();
-            await this.loadAllTenants();
-            await this.loadUsers();
-            await this.loadDeletedTenants();
-            this.isLoading = false;
+         async init() {
+             await this.loadOptions();
+             await this.loadApplications();
+             await this.loadAllTenants();
+             await this.loadUsers();
+             await this.loadDeletedTenants();
+             this.isLoading = false;
 
-            // Setup sync if URL is configured
-            if (this.options.couchDbUrl) {
-                await this.enableSync();
-            }
+             // Setup sync if URL is configured
+             if (this.options.couchDbUrl) {
+                 await this.enableSync();
+             }
 
-            // Listen for sync changes to update UI
+             // Watch for view changes to load audit logs when needed
+             this.$watch('currentView', (view) => {
+                 if (view === 'audit-logs') {
+                     this.loadAuditLogs(0);
+                 }
+             });
+
+             // Watch for filter changes to reload logs
+             this.$watch('auditLogsFilters', () => {
+                 if (this.currentView === 'audit-logs') {
+                     this.loadAuditLogs(0);
+                 }
+             }, { deep: true });
+
+             // Listen for sync changes to update UI
             window.addEventListener('db-sync-change', async (e) => {
                 const info = e.detail.info;
                 if (info && info.direction === 'pull') {
@@ -734,6 +763,87 @@ document.addEventListener('alpine:init', () => {
                 }
             } catch (e) {
                 console.error('Failed to save options:', e);
+            }
+        },
+
+        // Audit Logs methods
+        async loadAuditLogs(skip = 0) {
+            this.auditLogsLoading = true;
+            this.auditLogsError = null;
+            this.auditLogsPagination.skip = skip;
+
+            try {
+                console.log('[loadAuditLogs] Starting...');
+                
+                // Build query parameters
+                const params = new URLSearchParams();
+                params.append('limit', this.auditLogsPagination.limit);
+                params.append('skip', skip);
+                if (this.auditLogsFilters.action) params.append('action', this.auditLogsFilters.action);
+                if (this.auditLogsFilters.status) params.append('status', this.auditLogsFilters.status);
+                if (this.auditLogsFilters.user_id) params.append('user_id', this.auditLogsFilters.user_id);
+
+                console.log('[loadAuditLogs] CouchDB URL:', this.options.couchDbUrl);
+                console.log('[loadAuditLogs] Query params:', params.toString());
+
+                // Get JWT token
+                console.log('[loadAuditLogs] Getting JWT token...');
+                const token = await window.Clerk.session.getToken();
+                console.log('[loadAuditLogs] Token received:', token ? 'yes' : 'no');
+                
+                if (!token) {
+                    this.auditLogsError = 'Not authenticated';
+                    this.auditLogsLoading = false;
+                    return;
+                }
+
+                // Fetch logs from proxy endpoint
+                const url = `${this.options.couchDbUrl}/admin/auth-logs?${params}`;
+                console.log('[loadAuditLogs] Fetching from:', url);
+                
+                const response = await fetch(url, {
+                    method: 'GET',
+                    headers: {
+                        'Authorization': `Bearer ${token}`,
+                        'Content-Type': 'application/json'
+                    }
+                });
+
+                console.log('[loadAuditLogs] Response status:', response.status);
+
+                if (!response.ok) {
+                    const error = await response.json().catch(() => ({}));
+                    console.error('[loadAuditLogs] Error response:', error);
+                    this.auditLogsError = error.detail || `Failed to load logs (${response.status})`;
+                    this.auditLogs = [];
+                    this.auditLogsLoading = false;
+                    return;
+                }
+
+                const data = await response.json();
+                console.log('[loadAuditLogs] Data received:', data);
+                this.auditLogs = data.docs || [];
+                
+                // Don't show total count - just show what we got
+                this.auditLogsPagination.total = data.docs.length;
+
+                console.log(`[loadAuditLogs] Loaded ${this.auditLogs.length} audit logs`);
+            } catch (err) {
+                console.error('[loadAuditLogs] Error:', err);
+                this.auditLogsError = err.message || 'Failed to load audit logs';
+                this.auditLogs = [];
+            } finally {
+                this.auditLogsLoading = false;
+            }
+        },
+
+        formatAuditLogTime(timestamp) {
+            if (!timestamp) return '-';
+            try {
+                const date = new Date(timestamp);
+                return date.toLocaleString();
+            } catch (e) {
+                return timestamp;
             }
         }
     }));
