@@ -351,6 +351,7 @@
                             <thead>
                                 <tr>
                                     <th>Name</th>
+                                    <th>Tenant ID</th>
                                     <th>Description</th>
                                     <th>Application ID</th>
                                     <th>Created</th>
@@ -361,6 +362,7 @@
                                 <template x-for="tenant in tenants" :key="tenant._id">
                                     <tr>
                                         <td><strong x-text="tenant.name"></strong></td>
+                                        <td style="font-size: 0.75rem; font-family: monospace; word-break: break-all;" x-text="tenant._id"></td>
                                         <td x-text="tenant.description || '-'"></td>
                                         <td x-text="getApplicationName(tenant.applicationId)"></td>
                                         <td style="font-size: 0.9rem;"
@@ -441,6 +443,7 @@
                         <thead>
                             <tr>
                                 <th>Name</th>
+                                <th>User ID</th>
                                 <th>Email</th>
                                 <th>Applications</th>
                                 <th>Tenants</th>
@@ -452,6 +455,7 @@
                             <template x-for="user in users" :key="user._id">
                                 <tr>
                                     <td><strong x-text="user.name"></strong></td>
+                                    <td style="font-size: 0.75rem; font-family: monospace; word-break: break-all;" x-text="user._id"></td>
                                     <td x-text="user.email"></td>
                                     <td>
                                         <div style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
