@@ -10,6 +10,7 @@ document.addEventListener('alpine:init', () => {
         tenantMap: new Map(), // O(1) lookup by tenantId
         users: [],
         deletedUsers: [],
+        sessions: [],
         selectedApplicationId: null,
 
         // UI state
@@ -82,12 +83,13 @@ document.addEventListener('alpine:init', () => {
 
         // Initialize
          async init() {
-             await this.loadOptions();
-             await this.loadApplications();
-             await this.loadAllTenants();
-             await this.loadUsers();
-             await this.loadDeletedTenants();
-             this.isLoading = false;
+              await this.loadOptions();
+              await this.loadApplications();
+              await this.loadAllTenants();
+              await this.loadUsers();
+              await this.loadDeletedTenants();
+              await this.loadSessions();
+              this.isLoading = false;
 
              // Setup sync if URL is configured
              if (this.options.couchDbUrl) {
@@ -339,6 +341,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 this.tenants = await DB.getAllTenants();
                 console.log('Loaded all tenants:', this.tenants.length);
+                console.log('Tenant list:', this.tenants.map(t => ({ id: t._id, name: t.name, deleted: !!t.deletedAt })));
 
                 // Build lookup map for O(1) tenant name lookups
                 this.tenantMap.clear();
@@ -497,7 +500,37 @@ document.addEventListener('alpine:init', () => {
 
         getTenantName(tenantId) {
             if (!tenantId) return '-';
-            return this.tenantMap.get(tenantId) || tenantId;
+            
+            // Try direct lookup in tenantMap first
+            let name = this.tenantMap.get(tenantId);
+            if (name) return name;
+            
+            // Try matching against tenant _id with prefix (format: tenant_<id>)
+            // Session documents store active_tenant_id as just the UUID
+            const tenant = this.tenants.find(t => t._id === `tenant_${tenantId}`);
+            if (tenant) {
+                // Also update the map for future lookups
+                this.tenantMap.set(tenantId, tenant.name);
+                return tenant.name;
+            }
+            
+            return tenantId;
+        },
+
+        getUserName(userId) {
+            if (!userId) return 'Unknown';
+            
+            // Try direct _id match first
+            let user = this.users.find(u => u._id === userId);
+            if (user) return user.name;
+            
+            // Try matching against the hash part of user _id (format: user_<hash>)
+            // Session documents store user_id as just the hash
+            user = this.users.find(u => u._id === `user_${userId}`);
+            if (user) return user.name;
+            
+            // If no match found, return placeholder
+            return 'Unknown User';
         },
 
         getApplicationNameForUser(user) {
@@ -844,6 +877,47 @@ document.addEventListener('alpine:init', () => {
                 return date.toLocaleString();
             } catch (e) {
                 return timestamp;
+            }
+        },
+
+        // Sessions methods
+        async loadSessions() {
+            try {
+                this.sessions = await DB.getAllSessions();
+            } catch (err) {
+                console.error('Failed to load sessions:', err);
+                this.sessions = [];
+            }
+        },
+
+        getSessionApplicationId(session) {
+            if (!session) return null;
+            const tenantId = session.active_tenant_id || session.tenantId;
+            if (!tenantId) return null;
+            const tenant = this.tenants.find(t => t._id === tenantId);
+            return tenant ? tenant.applicationId : null;
+        },
+
+        async deleteSession(id) {
+            const session = this.sessions.find(s => s._id === id);
+            if (!session) return;
+
+            const confirmed = await this.showConfirmation(
+                'Delete Session',
+                `Hard delete session for user ${session.user_id || session.userId || 'unknown'}? This will remove the document permanently.`,
+                'Delete',
+                true
+            );
+
+            if (confirmed) {
+                try {
+                    await DB.deleteSession(id);
+                    await this.loadSessions();
+                    this.showSnackbar('Session permanently deleted');
+                } catch (err) {
+                    console.error('Error deleting session:', err);
+                    alert('Failed to delete session: ' + err.message);
+                }
             }
         }
     }));

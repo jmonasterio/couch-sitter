@@ -583,10 +583,21 @@ const DB = {
                 startkey: 'tenant_',
                 endkey: 'tenant_\uffff'
             });
-            return result.rows
+            console.log('[getAllTenants] Query returned', result.rows.length, 'rows');
+            
+            const tenants = result.rows
                 .map(row => row.doc)
-                .filter(doc => doc.type === 'tenant' && !doc.deletedAt)
-                .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+                .filter(doc => doc.type === 'tenant' && !doc.deletedAt);
+            
+            console.log('[getAllTenants] After filtering for type=tenant and !deletedAt:', tenants.length);
+            console.log('[getAllTenants] Raw rows sample:', result.rows.slice(0, 3).map(r => ({
+                id: r.doc?._id,
+                type: r.doc?.type,
+                name: r.doc?.name,
+                deleted: !!r.doc?.deletedAt
+            })));
+            
+            return tenants.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
         } catch (err) {
             console.error('Error fetching tenants:', err);
             return [];
@@ -939,6 +950,53 @@ const DB = {
         } catch (err) {
             console.error('Error fetching tenants for user:', err);
             return [];
+        }
+    },
+
+    // Session operations
+    async getAllSessions() {
+        try {
+            console.log('[getAllSessions] Querying sessions with startkey: sess_');
+            const result = await this.db.allDocs({
+                include_docs: true,
+                startkey: 'sess_',
+                endkey: 'sess_\uffff'
+            });
+            
+            console.log('[getAllSessions] Raw result rows:', result.rows.length);
+            
+            const sessions = result.rows
+                .map(row => row.doc)
+                .filter(doc => doc && doc.type === 'session' && !doc.deletedAt);
+            
+            console.log('[getAllSessions] After filter - found', sessions.length, 'sessions');
+            console.log('[getAllSessions] Sample rows:', result.rows.slice(0, 3).map(r => ({
+                id: r.doc?._id,
+                type: r.doc?.type,
+                hasType: !!r.doc?.type,
+                hasDeletedAt: !!r.doc?.deletedAt
+            })));
+            
+            return sessions.sort((a, b) => {
+                const timeA = new Date(a.created_at || a.createdAt || 0);
+                const timeB = new Date(b.created_at || b.createdAt || 0);
+                return timeB - timeA;
+            });
+        } catch (err) {
+            console.error('Error fetching sessions:', err);
+            return [];
+        }
+    },
+
+    async deleteSession(id) {
+        try {
+            const session = await this.db.get(id);
+            await this.db.remove(session);
+            console.log('Session deleted:', id);
+            return true;
+        } catch (err) {
+            console.error('Error deleting session:', err);
+            throw err;
         }
     }
 };

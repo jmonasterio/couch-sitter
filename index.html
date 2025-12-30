@@ -136,6 +136,8 @@
                         :class="{ active: currentView === 'tenants' }">Tenants</a></li>
                 <li><a href="#" @click.prevent="currentView = 'users'"
                         :class="{ active: currentView === 'users' }">Users</a></li>
+                <li><a href="#" @click.prevent="currentView = 'sessions'"
+                        :class="{ active: currentView === 'sessions' }">Sessions</a></li>
                 <li><a href="#" @click.prevent="currentView = 'audit-logs'"
                         :class="{ active: currentView === 'audit-logs' }">Audit Logs</a></li>
                 <li><a href="#" @click.prevent="currentView = 'settings'"
@@ -423,6 +425,13 @@
                                     style="background-color: var(--pico-muted-color);" />
                                 <small>Created automatically when user is added</small>
                             </label>
+
+                            <label x-show="editingUser">
+                                Active Tenant:
+                                <input type="text" :value="editingUser ? editingUser.activeTenantId : ''" disabled
+                                    style="background-color: var(--pico-muted-color);" />
+                                <small>The currently active tenant for this user</small>
+                            </label>
                         </div>
                         <footer
                             style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
@@ -445,6 +454,7 @@
                                 <th>Name</th>
                                 <th>User ID</th>
                                 <th>Email</th>
+                                <th>Active Tenant</th>
                                 <th>Applications</th>
                                 <th>Tenants</th>
                                 <th>Created</th>
@@ -457,6 +467,13 @@
                                     <td><strong x-text="user.name"></strong></td>
                                     <td style="font-size: 0.75rem; font-family: monospace; word-break: break-all;" x-text="user._id"></td>
                                     <td x-text="user.email"></td>
+                                    <td style="font-size: 0.75rem; font-family: monospace; word-break: break-all;">
+                                        <span x-show="!user.activeTenantId">-</span>
+                                        <span x-show="user.activeTenantId">
+                                            <code x-text="user.activeTenantId"></code>
+                                            <span x-text="getTenantName(user.activeTenantId) && getTenantName(user.activeTenantId) !== user.activeTenantId ? ' (' + getTenantName(user.activeTenantId) + ')' : ''"></span>
+                                        </span>
+                                    </td>
                                     <td>
                                         <div style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
                                             <template x-for="app in getUserApplications(user)" :key="app">
@@ -488,6 +505,63 @@
                         </tbody>
                     </table>
                     <p x-show="users.length === 0" class="empty-state">No users yet. Create your first user!</p>
+                </div>
+            </div>
+
+            <!-- Sessions View -->
+            <div x-show="currentView === 'sessions'">
+                <hgroup>
+                    <h2>Sessions</h2>
+                    <p>View and manage user sessions</p>
+                </hgroup>
+
+                <!-- Sessions Table -->
+                <div style="overflow-x: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Session ID</th>
+                                <th>User ID</th>
+                                <th>Tenant ID</th>
+                                <th>Application</th>
+                                <th>Created</th>
+                                <th>Last Activity</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="session in sessions" :key="session._id">
+                                <tr>
+                                    <td style="font-size: 0.75rem; font-family: monospace; word-break: break-all;" x-text="session._id"></td>
+                                    <td>
+                                        <div>
+                                            <strong x-text="getUserName(session.user_id || session.userId)"></strong><br/>
+                                            <small style="color: var(--pico-muted-color);" x-text="(session.user_id || session.userId || '').substring(0, 8)"></small>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <div>
+                                            <strong x-text="getTenantName(session.active_tenant_id || session.tenantId)"></strong><br/>
+                                            <small x-show="(session.active_tenant_id || session.tenantId) && getTenantName(session.active_tenant_id || session.tenantId) === (session.active_tenant_id || session.tenantId)" style="color: var(--pico-muted-color);" x-text="(session.active_tenant_id || session.tenantId).substring(0, 8)"></small>
+                                        </div>
+                                    </td>
+                                    <td x-text="getApplicationName(getSessionApplicationId(session))"></td>
+                                    <td style="font-size: 0.9rem;" x-text="(session.created_at || session.createdAt) ? new Date(session.created_at || session.createdAt).toLocaleDateString() : '-'"></td>
+                                    <td style="font-size: 0.9rem;" x-text="(session.lastActivityAt || session.last_activity_at) ? new Date(session.lastActivityAt || session.last_activity_at).toLocaleString() : '-'"></td>
+                                    <td>
+                                        <span :style="session.status === 'active' ? 'color: var(--pico-form-element-valid-border-color);' : 'color: var(--pico-muted-color);'"
+                                            x-text="session.status || 'active'"></span>
+                                    </td>
+                                    <td>
+                                        <button @click="deleteSession(session._id)" class="secondary outline"
+                                            style="padding: 0.375rem 0.75rem; font-size: 0.85rem; background: var(--pico-del-color, #c0392b); color: white;">Delete</button>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                    <p x-show="sessions.length === 0" class="empty-state">No sessions found.</p>
                 </div>
             </div>
 
@@ -632,7 +706,16 @@
 
                     <div style="margin-top: 2rem;">
                         <h4>Sync Settings</h4>
-                        <!-- Sync URL is now managed automatically -->
+                        
+                        <div style="display: flex; gap: 0.5rem; align-items: flex-end; margin-bottom: 1rem;">
+                            <label style="flex: 1; margin: 0;">
+                                Database URL:
+                                <input type="text" x-model="options.couchDbUrl" 
+                                    placeholder="http://argw.com:5985/" />
+                                <small>MyCouch proxy URL for bidirectional sync</small>
+                            </label>
+                            <button @click="saveOptions()" style="margin: 0; white-space: nowrap;">Save & Connect</button>
+                        </div>
 
                         <div x-show="options.couchDbUrl" style="margin-top: 1rem;">
                             <div
