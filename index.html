@@ -35,7 +35,11 @@
 
     <script type="text/javascript">
         window.addEventListener('load', async function () {
-            await Clerk.load();
+            await Clerk.load({
+                afterSignInUrl: window.location.origin,
+                afterSignUpUrl: window.location.origin,
+                afterSignOutUrl: window.location.origin
+            });
 
             console.log('[Clerk Debug] Configuration:', {
                 instance: window.Clerk.__unstable__instance?.instanceId,
