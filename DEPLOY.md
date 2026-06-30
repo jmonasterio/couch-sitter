@@ -66,7 +66,8 @@ wrangler d1 export mycouch --remote --output mycouch-backup.sql
 - `documents(db_id, doc_id, doc_type, tenant_id, body, version, updated_at, deleted)`
   PK `(db_id, doc_id)`. `tenant_id` is denormalized onto every row.
   - Tenant docs: `db_id='couch-sitter', doc_type='tenant'`, `doc_id` = the
-    tenant_id; `body` = `{name, application_id, owner_user_hash, auto_created}`.
+    tenant_id; `body` = `{name, description, application_id, owner_user_hash,
+    auto_created, created_at}` (all snake_case; `created_at` is epoch ms).
   - couch-sitter metadata doc_types: `tenant`, `user`, `application`, `invitation`.
   - App payload lives under other db_ids (e.g. `roady`: `gig`, `band-info`,
     `equipment`, `gig_type`) carrying the same `tenant_id`.
@@ -74,6 +75,24 @@ wrangler d1 export mycouch --remote --output mycouch-backup.sql
   `/api/my-tenants` JOINs this, so only tenants you're a member of appear.
 - `invitations(invite_id, token_hash, tenant_id, ..., expires_at, redeemed_at)`.
 - `change_log(seq, db_id, doc_id, tenant_id, version, deleted, occurred_at)`.
+
+### Field convention — snake_case everywhere (rust-standard)
+All couch-sitter-owned doc bodies (`tenant`, `application`, `user`) use
+**snake_case** keys end to end — no camelCase, no client translation shim.
+`cf-tenant` (`crates/cf-tenant/src/types.rs`) is the canonical tenant shape and
+the convention all three apps (couch-sitter, roady, …) read/write. Canonical
+bodies:
+- **tenant**: `name, description, application_id, owner_user_hash, auto_created, created_at`
+- **application**: `name, description, database_name, created_at, updated_at` (+ `deleted_at` when trashed)
+- **user**: `name, email, personal_tenant_id, tenant_ids, created_at` (+ `updated_at`/`deleted_at`/`active_tenant_id` as present)
+
+Timestamps: tenant `created_at` is epoch **ms** (i64, from the Rust worker);
+app/user `created_at`/`updated_at` are ISO strings. `new Date(...)` handles both.
+Reads live in `js/db.js` (`_toLegacy`, the `getAll*`/`get*ByApplication`
+helpers) and the `index.html` Alpine bindings; writes in `js/db.js` +
+`js/tenant-manager.js`. Alpine *form models* (`newApplication.databaseName`,
+`newTenant.*`) stay camelCase — they're transient UI state mapped to snake
+bodies at the write boundary; only stored/wire fields are snake.
 
 ### Tenant usage classification
 "Used" = has application payload. Signals: `payload_docs` (non-metadata docs
@@ -114,3 +133,23 @@ rows (harmless; they age out) and any payload docs (none for unused tenants).
 
 Raw `DELETE FROM documents ...` via D1 is discouraged: it skips the change_log
 / WS broadcast, so open clients keep showing the stale tenant.
+
+## Change log / open items
+
+### 2026-06-30 — snake_case standardization
+- `cf-tenant` gained `description` + `created_at` (additive; roady unaffected).
+  Worker rebuilt + deployed.
+- couch-sitter UI switched to snake_case reads/writes for tenant/app/user.
+- One-time D1 migration converted all 64 couch-sitter app/user/tenant doc
+  bodies camelCase → snake_case (zero residual top-level camelCase). Backups:
+  `mycouch-backup-pre-snake.sql`, `mycouch-backup-20260630.sql` (gitignored).
+- Known remaining: a few *nested* legacy camelCase fields inside user docs
+  (`tenants[].joinedAt`, `sub`) are not converted — unread by the admin UI.
+
+### ⚠️ Deploy caveat (verify before relying on prod)
+`wrangler deploy` builds the working tree, so the last deploy bundled
+**uncommitted mycouch-rs WIP** (cf-d1 doc-revisions/merge, cf-wire, routes)
+alongside the cf-tenant change. Migration **`0006_mutations.sql` is NOT applied
+to remote D1** — any WIP path needing a `mutations` table will error in prod.
+Apply with `wrangler d1 migrations apply mycouch --remote` or redeploy from a
+known-good tree. Tenant/app/user/sync paths were verified working.
