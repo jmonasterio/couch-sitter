@@ -123,12 +123,13 @@ class TenantManager {
     // ---------------------------------------------------------------
     // Tenant mutations.
     // ---------------------------------------------------------------
-    async createTenant({ name, application_id } = {}) {
+    async createTenant({ name, description, application_id } = {}) {
         if (!name || !name.trim()) throw new Error('Tenant name required');
         const url = `${this._base()}/api/tenants`;
-        const body = JSON.stringify(
-            application_id ? { name, application_id } : { name },
-        );
+        const payload = { name };
+        if (description) payload.description = description;
+        if (application_id) payload.application_id = application_id;
+        const body = JSON.stringify(payload);
         const res = await window.Auth.fetchWithAuth(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -361,16 +362,18 @@ function _normalize(raw) {
         tenant_id: id,
         tenantId: id.startsWith('tenant_') ? id.substring(7) : id,
         name: raw.name || '',
+        description: raw.description || '',
         role: raw.role || null,
-        application_id: raw.application_id || raw.applicationId || null,
-        owner_user_hash: raw.owner_user_hash || raw.ownerUserHash || null,
-        auto_created: !!(raw.auto_created || raw.autoCreated),
+        application_id: raw.application_id || null,
+        owner_user_hash: raw.owner_user_hash || null,
+        auto_created: !!raw.auto_created,
+        created_at: raw.created_at ?? null,
         version: raw.version ?? null,
-        updated_at: raw.updated_at ?? raw.updatedAt ?? null,
+        updated_at: raw.updated_at ?? null,
         type: 'tenant',
-        // Preserve legacy `userIds` if the caller supplied it — some
-        // call sites still inspect it for member count.
-        userIds: Array.isArray(raw.userIds) ? raw.userIds : undefined,
+        // Preserve `user_ids` if the caller supplied it — some call sites
+        // inspect it for member count.
+        user_ids: Array.isArray(raw.user_ids) ? raw.user_ids : undefined,
     };
 }
 

@@ -637,9 +637,9 @@
                                     style="margin: 0.5rem 0;"></p>
                                 <div style="margin-top: 0.75rem; font-size: 0.85rem;">
                                     <p style="margin: 0.25rem 0;"><strong>Database:</strong> <code
-                                            x-text="app.databaseName"></code></p>
+                                            x-text="app.database_name"></code></p>
                                     <p style="margin: 0.25rem 0; color: var(--pico-muted-color);"><small>Created: <span
-                                                x-text="new Date(app.createdAt).toLocaleDateString()"></span></small>
+                                                x-text="new Date(app.created_at).toLocaleDateString()"></span></small>
                                     </p>
                                 </div>
                             </div>
@@ -718,24 +718,24 @@
                                         </label>
                                         <label>
                                             Application ID
-                                            <input type="text" :value="editingTenant.applicationId" disabled />
+                                            <input type="text" :value="editingTenant.application_id" disabled />
                                         </label>
                                         <label>
                                             User ID
-                                            <input type="text" :value="editingTenant.userId" disabled />
+                                            <input type="text" :value="editingTenant.user_id" disabled />
                                         </label>
                                         <label>
                                             User IDs (JSON)
-                                            <textarea :value="JSON.stringify(editingTenant.userIds)"
+                                            <textarea :value="JSON.stringify(editingTenant.user_ids)"
                                                 disabled></textarea>
                                         </label>
                                         <label>
                                             Is Personal
-                                            <input type="text" :value="editingTenant.isPersonal" disabled />
+                                            <input type="text" :value="editingTenant.is_personal" disabled />
                                         </label>
                                         <label>
                                             Created At
-                                            <input type="text" :value="editingTenant.createdAt" disabled />
+                                            <input type="text" :value="editingTenant.created_at" disabled />
                                         </label>
                                         <label>
                                             Metadata (JSON)
@@ -778,9 +778,9 @@
                                         <td><strong x-text="tenant.name"></strong></td>
                                         <td style="font-size: 0.75rem; font-family: monospace; word-break: break-all;" x-text="tenant._id"></td>
                                         <td x-text="tenant.description || '-'"></td>
-                                        <td x-text="getApplicationName(tenant.applicationId)"></td>
+                                        <td x-text="getApplicationName(tenant.application_id)"></td>
                                         <td style="font-size: 0.9rem;"
-                                            x-text="new Date(tenant.createdAt).toLocaleDateString()"></td>
+                                            x-text="new Date(tenant.created_at).toLocaleDateString()"></td>
                                         <td>
                                             <div style="display: flex; gap: 0.5rem;">
                                                 <button @click="editTenant(tenant)" class="contrast"
@@ -833,14 +833,14 @@
 
                             <label x-show="editingUser">
                                 Personal Tenant:
-                                <input type="text" :value="editingUser ? editingUser.personalTenantId : ''" disabled
+                                <input type="text" :value="editingUser ? editingUser.personal_tenant_id : ''" disabled
                                     style="background-color: var(--pico-muted-color);" />
                                 <small>Created automatically when user is added</small>
                             </label>
 
                             <label x-show="editingUser">
                                 Active Tenant:
-                                <input type="text" :value="editingUser ? editingUser.activeTenantId : ''" disabled
+                                <input type="text" :value="editingUser ? editingUser.active_tenant_id : ''" disabled
                                     style="background-color: var(--pico-muted-color);" />
                                 <small>The currently active tenant for this user</small>
                             </label>
@@ -905,7 +905,7 @@
                                         </div>
                                     </td>
                                     <td style="font-size: 0.9rem;"
-                                        x-text="new Date(user.createdAt).toLocaleDateString()"></td>
+                                        x-text="new Date(user.created_at).toLocaleDateString()"></td>
                                     <td>
                                         <div style="display: flex; gap: 0.5rem;">
                                             <button @click="editUser(user)" class="contrast"
@@ -1162,10 +1162,10 @@
                                             style="margin: 0.5rem 0;"></p>
                                         <div style="margin-top: 0.75rem; font-size: 0.85rem;">
                                             <p style="margin: 0.25rem 0;"><strong>Database:</strong> <code
-                                                    x-text="app.databaseName"></code></p>
+                                                    x-text="app.database_name"></code></p>
                                             <p style="margin: 0.25rem 0; color: var(--pico-muted-color);">
                                                 <small>Deleted: <span
-                                                        x-text="new Date(app.deletedAt).toLocaleDateString()"></span></small>
+                                                        x-text="new Date(app.deleted_at).toLocaleDateString()"></span></small>
                                             </p>
                                         </div>
                                     </div>
@@ -1195,9 +1195,9 @@
                                     <template x-for="tenant in deletedTenants" :key="tenant._id">
                                         <tr>
                                             <td><strong x-text="tenant.name"></strong></td>
-                                            <td x-text="getApplicationName(tenant.applicationId)"></td>
+                                            <td x-text="getApplicationName(tenant.application_id)"></td>
                                             <td style="font-size: 0.9rem;"
-                                                x-text="new Date(tenant.deletedAt).toLocaleDateString()"></td>
+                                                x-text="new Date(tenant.deleted_at).toLocaleDateString()"></td>
                                             <td>
                                                 <button @click="restoreTenant(tenant._id)" class="contrast"
                                                     style="padding: 0.375rem 0.75rem; font-size: 0.85rem;">Restore</button>
@@ -1228,7 +1228,7 @@
                                             <td><strong x-text="user.name"></strong></td>
                                             <td x-text="user.email"></td>
                                             <td style="font-size: 0.9rem;"
-                                                x-text="new Date(user.deletedAt).toLocaleDateString()"></td>
+                                                x-text="new Date(user.deleted_at).toLocaleDateString()"></td>
                                             <td>
                                                 <button @click="restoreUser(user._id)" class="contrast"
                                                     style="padding: 0.375rem 0.75rem; font-size: 0.85rem;">Restore</button>

@@ -342,12 +342,12 @@ const DB = {
     // ---------------------------------------------------------------
     async getAllApplications() {
         const items = await this._listByType('application');
-        return items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        return items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     },
 
     async getDeletedApplications() {
         const items = await this._listByType('application', { deleted: true });
-        return items.sort((a, b) => new Date(b.deletedAt) - new Date(a.deletedAt));
+        return items.sort((a, b) => new Date(b.deleted_at) - new Date(a.deleted_at));
     },
 
     async getApplication(id) {
@@ -360,8 +360,8 @@ const DB = {
         const body = {
             name: app.name,
             description: app.description || '',
-            databaseName: app.databaseName || app.name.toLowerCase().replace(/\s+/g, '_'),
-            createdAt: new Date().toISOString(),
+            database_name: app.databaseName || app.name.toLowerCase().replace(/\s+/g, '_'),
+            created_at: new Date().toISOString(),
         };
         return await this._putLocal({
             doc_id,
@@ -374,18 +374,18 @@ const DB = {
 
     async updateApplication(app) {
         const { doc_id, doc_type, body } = this._splitLegacy(app);
-        body.updatedAt = new Date().toISOString();
+        body.updated_at = new Date().toISOString();
         // Strip any leftover Clerk fields lingering on old docs.
         delete body.clerkIssuerId;
         delete body.clerkSecretKey;
         return await this._putLocal({
-            doc_id, doc_type, tenant_id: null, body, deleted: !!body.deletedAt,
+            doc_id, doc_type, tenant_id: null, body, deleted: !!body.deleted_at,
         });
     },
 
     async deleteApplication(id) {
         const row = await this.db.documents.get(id);
-        const body = { ...(row?.body || {}), deletedAt: new Date().toISOString() };
+        const body = { ...(row?.body || {}), deleted_at: new Date().toISOString() };
         return await this._putLocal({
             doc_id: id,
             doc_type: 'application',
@@ -398,7 +398,7 @@ const DB = {
     async restoreApplication(id) {
         const row = await this.db.documents.get(id);
         const body = { ...(row?.body || {}) };
-        delete body.deletedAt;
+        delete body.deleted_at;
         return await this._putLocal({
             doc_id: id,
             doc_type: 'application',
@@ -423,19 +423,12 @@ const DB = {
     // ---------------------------------------------------------------
     async getAllTenants() {
         const items = await this._listByType('tenant');
-        return items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    },
-
-    async getTenantsByApplication(applicationId) {
-        const items = await this._listByType('tenant');
-        return items
-            .filter(t => t.applicationId === applicationId)
-            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        return items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     },
 
     async getDeletedTenants() {
         const items = await this._listByType('tenant', { deleted: true });
-        return items.sort((a, b) => new Date(b.deletedAt) - new Date(a.deletedAt));
+        return items.sort((a, b) => new Date(b.deleted_at) - new Date(a.deleted_at));
     },
 
     async getTenant(id) {
@@ -453,6 +446,7 @@ const DB = {
         if (!tm) throw new Error('TenantManager not initialized — sign in first');
         const t = await tm.createTenant({
             name: tenant.name,
+            description: tenant.description || undefined,
             application_id: applicationId || undefined,
         });
         return { ok: true, id: t._id || t.tenant_id, version: t.version };
@@ -499,25 +493,25 @@ const DB = {
     // ---------------------------------------------------------------
     async getAllUsers() {
         const items = await this._listByType('user');
-        return items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        return items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     },
 
     async getUsersByApplication(applicationId) {
         const tenants = await this.getAllTenants();
         const appTenantIds = new Set(
             tenants
-                .filter(t => t.applicationId === applicationId)
+                .filter(t => t.application_id === applicationId)
                 .map(t => t._id),
         );
         const users = await this.getAllUsers();
         return users
-            .filter(u => Array.isArray(u.tenantIds) && u.tenantIds.some(tid => appTenantIds.has(tid)))
-            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+            .filter(u => Array.isArray(u.tenant_ids) && u.tenant_ids.some(tid => appTenantIds.has(tid)))
+            .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     },
 
     async getDeletedUsers() {
         const items = await this._listByType('user', { deleted: true });
-        return items.sort((a, b) => new Date(b.deletedAt) - new Date(a.deletedAt));
+        return items.sort((a, b) => new Date(b.deleted_at) - new Date(a.deleted_at));
     },
 
     async getUser(id) {
@@ -533,10 +527,10 @@ const DB = {
         const tenantBody = {
             name: (user.name || user.email) + ' (Personal)',
             description: 'Personal tenant',
-            applicationId: applicationId || null,
-            isPersonal: true,
-            userId,
-            createdAt: now,
+            application_id: applicationId || null,
+            is_personal: true,
+            user_id: userId,
+            created_at: now,
         };
         await this._putLocal({
             doc_id: personalTenantId,
@@ -549,9 +543,9 @@ const DB = {
         const userBody = {
             email: user.email,
             name: user.name,
-            personalTenantId,
-            tenantIds: [personalTenantId],
-            createdAt: now,
+            personal_tenant_id: personalTenantId,
+            tenant_ids: [personalTenantId],
+            created_at: now,
         };
         return await this._putLocal({
             doc_id: userId,
@@ -564,17 +558,17 @@ const DB = {
 
     async updateUser(user) {
         const { doc_id, doc_type, body } = this._splitLegacy(user);
-        body.updatedAt = new Date().toISOString();
-        // personalTenantId and tenantIds are managed via the dedicated
+        body.updated_at = new Date().toISOString();
+        // personal_tenant_id and tenant_ids are managed via the dedicated
         // membership methods; updateUser MUST NOT clobber them.
         return await this._putLocal({
-            doc_id, doc_type, tenant_id: null, body, deleted: !!body.deletedAt,
+            doc_id, doc_type, tenant_id: null, body, deleted: !!body.deleted_at,
         });
     },
 
     async deleteUser(id) {
         const row = await this.db.documents.get(id);
-        const body = { ...(row?.body || {}), deletedAt: new Date().toISOString() };
+        const body = { ...(row?.body || {}), deleted_at: new Date().toISOString() };
         const result = await this._putLocal({
             doc_id: id,
             doc_type: 'user',
@@ -583,15 +577,15 @@ const DB = {
             deleted: true,
         });
         // Cascade-delete the personal tenant — same UX as the PouchDB version.
-        if (body.personalTenantId) {
+        if (body.personal_tenant_id) {
             try {
-                const tRow = await this.db.documents.get(body.personalTenantId);
+                const tRow = await this.db.documents.get(body.personal_tenant_id);
                 if (tRow) {
-                    const tBody = { ...(tRow.body || {}), deletedAt: new Date().toISOString() };
+                    const tBody = { ...(tRow.body || {}), deleted_at: new Date().toISOString() };
                     await this._putLocal({
-                        doc_id: body.personalTenantId,
+                        doc_id: body.personal_tenant_id,
                         doc_type: 'tenant',
-                        tenant_id: body.personalTenantId,
+                        tenant_id: body.personal_tenant_id,
                         body: tBody,
                         deleted: true,
                     });
@@ -606,7 +600,7 @@ const DB = {
     async restoreUser(id) {
         const row = await this.db.documents.get(id);
         const body = { ...(row?.body || {}) };
-        delete body.deletedAt;
+        delete body.deleted_at;
         const result = await this._putLocal({
             doc_id: id,
             doc_type: 'user',
@@ -614,16 +608,16 @@ const DB = {
             body,
             deleted: false,
         });
-        if (body.personalTenantId) {
+        if (body.personal_tenant_id) {
             try {
-                const tRow = await this.db.documents.get(body.personalTenantId);
+                const tRow = await this.db.documents.get(body.personal_tenant_id);
                 if (tRow) {
                     const tBody = { ...(tRow.body || {}) };
-                    delete tBody.deletedAt;
+                    delete tBody.deleted_at;
                     await this._putLocal({
-                        doc_id: body.personalTenantId,
+                        doc_id: body.personal_tenant_id,
                         doc_type: 'tenant',
-                        tenant_id: body.personalTenantId,
+                        tenant_id: body.personal_tenant_id,
                         body: tBody,
                         deleted: false,
                     });
@@ -639,15 +633,15 @@ const DB = {
         const row = await this.db.documents.get(userId);
         if (!row) return null;
         const body = { ...(row.body || {}) };
-        if (!Array.isArray(body.tenantIds)) body.tenantIds = [];
-        if (body.tenantIds.includes(tenantId)) return null;
-        body.tenantIds.push(tenantId);
+        if (!Array.isArray(body.tenant_ids)) body.tenant_ids = [];
+        if (body.tenant_ids.includes(tenantId)) return null;
+        body.tenant_ids.push(tenantId);
         return await this._putLocal({
             doc_id: userId,
             doc_type: 'user',
             tenant_id: null,
             body,
-            deleted: !!body.deletedAt,
+            deleted: !!body.deleted_at,
         });
     },
 
@@ -655,27 +649,27 @@ const DB = {
         const row = await this.db.documents.get(userId);
         if (!row) return null;
         const body = { ...(row.body || {}) };
-        if (body.personalTenantId === tenantId) {
+        if (body.personal_tenant_id === tenantId) {
             throw new Error('Cannot remove user from personal tenant');
         }
-        if (!Array.isArray(body.tenantIds)) return null;
-        const before = body.tenantIds.length;
-        body.tenantIds = body.tenantIds.filter(tid => tid !== tenantId);
-        if (body.tenantIds.length === before) return null;
+        if (!Array.isArray(body.tenant_ids)) return null;
+        const before = body.tenant_ids.length;
+        body.tenant_ids = body.tenant_ids.filter(tid => tid !== tenantId);
+        if (body.tenant_ids.length === before) return null;
         return await this._putLocal({
             doc_id: userId,
             doc_type: 'user',
             tenant_id: null,
             body,
-            deleted: !!body.deletedAt,
+            deleted: !!body.deleted_at,
         });
     },
 
     async getTenantsForUser(userId) {
         const userRow = await this.db.documents.get(userId);
-        if (!userRow || !Array.isArray(userRow.body?.tenantIds)) return [];
+        if (!userRow || !Array.isArray(userRow.body?.tenant_ids)) return [];
         const out = [];
-        for (const tid of userRow.body.tenantIds) {
+        for (const tid of userRow.body.tenant_ids) {
             const t = await this.db.documents.get(tid);
             if (t && !t.deleted) out.push(this._toLegacy(t));
         }

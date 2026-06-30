@@ -206,7 +206,7 @@ document.addEventListener('alpine:init', () => {
             this.newApplication = {
                 name: app.name,
                 description: app.description || '',
-                databaseName: app.databaseName || '',
+                databaseName: app.database_name || '',
             };
             this.showAddApplication = true;
         },
@@ -306,10 +306,13 @@ document.addEventListener('alpine:init', () => {
         // Tenant operations
         async loadTenants() {
             try {
+                const all = await DB.getAllTenants();
                 if (this.tenantApplicationFilter) {
-                    this.tenants = await DB.getTenantsByApplication(this.tenantApplicationFilter);
+                    const app = this.applications.find(a => a._id === this.tenantApplicationFilter) || null;
+                    const refs = new Set([this.tenantApplicationFilter, app?.name, app?.database_name].filter(Boolean));
+                    this.tenants = all.filter(t => refs.has(t.application_id));
                 } else {
-                    this.tenants = await DB.getAllTenants();
+                    this.tenants = all;
                 }
 
                 // Build lookup map for O(1) tenant name lookups
@@ -332,7 +335,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 this.tenants = await DB.getAllTenants();
                 console.log('Loaded all tenants:', this.tenants.length);
-                console.log('Tenant list:', this.tenants.map(t => ({ id: t._id, name: t.name, deleted: !!t.deletedAt })));
+                console.log('Tenant list:', this.tenants.map(t => ({ id: t._id, name: t.name, deleted: !!t.deleted_at })));
 
                 // Build lookup map for O(1) tenant name lookups
                 this.tenantMap.clear();
@@ -484,7 +487,7 @@ document.addEventListener('alpine:init', () => {
             let app = this.applications.find(a => a._id === appId);
             // Fallback: match by databaseName (for legacy tenants using db name as appId)
             if (!app) {
-                app = this.applications.find(a => a.databaseName === appId);
+                app = this.applications.find(a => a.database_name === appId);
             }
             return app ? app.name : appId || 'Unknown';
         },
@@ -525,20 +528,20 @@ document.addEventListener('alpine:init', () => {
         },
 
         getApplicationNameForUser(user) {
-            if (!user || !user.personalTenantId) return '-';
-            const tenant = this.tenants.find(t => t._id === user.personalTenantId);
-            if (!tenant || !tenant.applicationId) return '-';
-            return this.getApplicationName(tenant.applicationId);
+            if (!user || !user.personal_tenant_id) return '-';
+            const tenant = this.tenants.find(t => t._id === user.personal_tenant_id);
+            if (!tenant || !tenant.application_id) return '-';
+            return this.getApplicationName(tenant.application_id);
         },
 
         getUserTenants(user) {
             try {
-                console.log('getUserTenants called for:', user.name, 'tenantIds:', user.tenantIds);
-                if (!user || !user.tenantIds || !Array.isArray(user.tenantIds)) {
+                console.log('getUserTenants called for:', user.name, 'tenant_ids:', user.tenant_ids);
+                if (!user || !user.tenant_ids || !Array.isArray(user.tenant_ids)) {
                     console.log('No valid tenantIds array');
                     return [];
                 }
-                const userTenants = user.tenantIds
+                const userTenants = user.tenant_ids
                     .map(tenantId => this.tenants.find(t => t._id === tenantId))
                     .filter(tenant => tenant != null);
                 console.log('Found tenants:', userTenants.length);
@@ -553,7 +556,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 const tenants = this.getUserTenants(user);
                 if (!Array.isArray(tenants)) return [];
-                const appIds = [...new Set(tenants.map(t => t.applicationId).filter(Boolean))];
+                const appIds = [...new Set(tenants.map(t => t.application_id).filter(Boolean))];
                 return appIds.map(appId => this.getApplicationName(appId));
             } catch (error) {
                 console.error('Error in getUserApplications:', error);
