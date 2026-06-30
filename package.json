@@ -1,0 +1,8 @@
+{
+  "name": "couch-sitter",
+  "private": true,
+  "description": "MyCouch admin console (local-only).",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}

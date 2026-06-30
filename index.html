@@ -21,91 +21,517 @@
     <!-- Stylesheets -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
     <link rel="stylesheet" href="css/styles.css">
-    <script src="https://cdn.jsdelivr.net/npm/pouchdb@8.0.1/dist/pouchdb.min.js"></script>
-    <script src="https://unpkg.com/nostr-tools@2.5.2/lib/nostr.bundle.js"></script>
+    <style>
+      /* ── Nostr Login Overlay ── */
+      #cs-login {
+        position:fixed;top:0;left:0;width:100vw;height:100vh;
+        background:#111118;z-index:9999;
+        display:flex;align-items:center;justify-content:center;padding:20px;
+      }
+      #cs-login .cs-card {
+        width:100%;max-width:420px;
+        background:#1c1c24;border-radius:16px;padding:24px 32px;
+        box-shadow:0 8px 32px rgba(0,0,0,0.3);
+      }
+      #cs-login .cs-header { text-align:center;margin-bottom:16px; }
+      #cs-login .cs-header h2 { font-size:20px;color:#6366f1;margin:0 0 2px; }
+      #cs-login .cs-header p { color:#71717a;font-size:13px;margin:0; }
+      #cs-login .cs-status {
+        padding:16px;border-radius:10px;margin-bottom:12px;text-align:center;
+        font-size:14px;min-height:1.5em;
+      }
+      #cs-login .cs-status.error { background:rgba(239,68,68,0.08);color:#ef4444; }
+      #cs-login .cs-status.loading {
+        background:rgba(99,102,241,0.08);color:#e4e4e7;
+        display:flex;justify-content:center;align-items:center;gap:10px;
+      }
+      #cs-login .cs-spinner {
+        width:18px;height:18px;border:2px solid #6366f1;border-top-color:transparent;
+        border-radius:50%;animation:cs-spin 0.7s linear infinite;flex-shrink:0;
+      }
+      @keyframes cs-spin { to { transform:rotate(360deg); } }
+      #cs-login .cs-options { display:flex;flex-direction:column;gap:10px; }
+      #cs-login .cs-group-label {
+        padding:10px 0 2px;font-size:11px;color:#71717a;
+        text-transform:uppercase;letter-spacing:0.05em;
+      }
+      #cs-login .cs-opt {
+        display:flex;align-items:center;gap:12px;
+        padding:14px 18px;min-height:56px;
+        background:#26262f;border:1px solid #27272a;border-radius:10px;
+        color:#e4e4e7;font-size:15px;cursor:pointer;
+        transition:all 0.15s;text-align:left;width:100%;
+      }
+      #cs-login .cs-opt:hover:not(:disabled) { background:#6366f1;border-color:#6366f1; }
+      #cs-login .cs-opt:hover:not(:disabled) small { color:rgba(255,255,255,0.7); }
+      #cs-login .cs-opt:disabled { opacity:0.4;cursor:not-allowed; }
+      #cs-login .cs-opt small { display:block;font-size:12px;color:#71717a;margin-top:2px; }
+      #cs-login .cs-opt .cs-icon { flex-shrink:0;color:#71717a; }
+      #cs-login .cs-opt .cs-label { flex:1; }
+      #cs-login .cs-paste-row {
+        display:flex;gap:8px;margin-top:4px;
+      }
+      #cs-login .cs-paste-row input {
+        flex:1;padding:10px;border-radius:8px;border:1px solid #27272a;
+        background:#111118;color:#e4e4e7;font-family:monospace;font-size:13px;
+      }
+      #cs-login .cs-paste-row input:focus { outline:none;border-color:#6366f1; }
+      #cs-login .cs-btn {
+        padding:10px 18px;border-radius:8px;border:none;font-size:14px;cursor:pointer;transition:all 0.15s;
+      }
+      #cs-login .cs-btn-primary { background:#6366f1;color:white; }
+      #cs-login .cs-btn-primary:hover { background:#4f46e5; }
+      #cs-login .cs-btn-ghost { background:transparent;color:#71717a;border:1px solid #27272a; }
+      #cs-login .cs-btn-ghost:hover { color:#e4e4e7;border-color:#71717a; }
+      #cs-login .cs-qr-wrap {
+        text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;
+      }
+      #cs-login .cs-qr-frame {
+        background:white;padding:16px;border-radius:12px;display:inline-block;
+      }
+      #cs-login .cs-qr-frame img { width:200px;height:200px; }
+      #cs-login .cs-qr-uri {
+        font-family:monospace;font-size:11px;color:#71717a;word-break:break-all;
+        padding:8px;background:#111118;border-radius:6px;border:1px solid #27272a;
+        max-height:60px;overflow-y:auto;
+      }
+      #cs-login .cs-countdown {
+        font-size:22px;font-weight:700;color:#6366f1;font-variant-numeric:tabular-nums;
+      }
+      #cs-login .cs-guest {
+        text-align:center;padding-top:12px;border-top:1px solid #27272a;margin-top:8px;
+      }
+      #cs-login .cs-guest button {
+        background:none;border:none;color:#71717a;font-size:12px;cursor:pointer;transition:color 0.15s;
+      }
+      #cs-login .cs-guest button:hover { color:#6366f1; }
+      .cs-hidden { display:none !important; }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/dexie@4.0.10/dist/dexie.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script src="js/mna1-url.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/sync.js"></script>
+    <script src="js/sync-apply.js"></script>
     <script src="js/db.js"></script>
+    <script src="js/tenant-manager.js"></script>
     <script src="js/app.js"></script>
 
-    <script async crossorigin="anonymous"
-        data-clerk-publishable-key="pk_test_ZW5hYmxlZC1oYXdrLTU2LmNsZXJrLmFjY291bnRzLmRldiQ"
-        src="https://enabled-hawk-56.clerk.accounts.dev/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
-        type="text/javascript">
-        </script>
+    <script type="module">
+        import { NostrAuth, NostrLoginFlow, LoginState, encodeNpub, detectPlatform, generateQRCode } from './js/nostr-universal.js';
 
-    <script type="text/javascript">
-        window.addEventListener('load', async function () {
-            await Clerk.load({
-                afterSignInUrl: window.location.origin,
-                afterSignUpUrl: window.location.origin,
-                afterSignOutUrl: window.location.origin
-            });
+        const auth = new NostrAuth({ allowLocalDev: true });
+        window.Auth.setAuth(auth);
 
-            console.log('[Clerk Debug] Configuration:', {
-                instance: window.Clerk.__unstable__instance?.instanceId,
-                frontendApi: window.Clerk.frontendApi,
-                isSignedIn: window.Clerk.isSignedIn,
-                user: window.Clerk.user ? window.Clerk.user.id : 'none',
-                session: window.Clerk.session ? 'exists' : 'none'
-            });
+        // ── Profile fetch ──────────────────────────────────────────────
+        async function fetchNostrProfile(pubkey) {
+            for (const url of ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nsec.app']) {
+                try {
+                    const result = await new Promise((resolve, reject) => {
+                        const ws = new WebSocket(url);
+                        const sub = 'p_' + Math.random().toString(36).slice(2);
+                        const t = setTimeout(() => { ws.close(); reject(); }, 5000);
+                        ws.onopen = () => ws.send(JSON.stringify(['REQ', sub, { kinds: [0], authors: [pubkey], limit: 1 }]));
+                        ws.onmessage = (e) => {
+                            const m = JSON.parse(e.data);
+                            if (m[0] === 'EVENT' && m[1] === sub) { clearTimeout(t); ws.close(); try { resolve(JSON.parse(m[2].content)); } catch { resolve({}); } }
+                            else if (m[0] === 'EOSE') { clearTimeout(t); ws.close(); resolve({}); }
+                        };
+                        ws.onerror = () => { clearTimeout(t); reject(); };
+                    });
+                    if (result.name || result.picture) return result;
+                } catch { /* try next */ }
+            }
+            return {};
+        }
 
-            const appContainer = document.querySelector('body > div[x-data]');
-            const navBar = document.querySelector('nav.container-fluid');
-            const mainContent = document.querySelector('main.container');
+        // ── User chip in nav ───────────────────────────────────────────
+        function makeSvgAvatar() {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('width', '28'); svg.setAttribute('height', '28');
+            svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+            svg.style.cssText = 'flex-shrink:0;color:var(--pico-primary);';
+            svg.innerHTML = '<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>';
+            return svg;
+        }
 
-            if (!appContainer || !navBar || !mainContent) return;
+        function renderUserChip(pubkey, profile) {
+            const navList = document.querySelector('nav.container-fluid ul:last-child');
+            if (!navList) return;
+            document.getElementById('nostr-user-chip')?.remove();
+            const npub = encodeNpub(pubkey);
+            const displayName = profile.display_name || profile.name || (npub.slice(0, 16) + '...');
+            const li = document.createElement('li');
+            li.id = 'nostr-user-chip';
+            li.style.cssText = 'display:flex;align-items:center;gap:0.5rem;';
+            if (profile.picture) {
+                const img = document.createElement('img');
+                img.src = profile.picture; img.alt = '';
+                img.style.cssText = 'width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;';
+                img.onerror = function() { this.replaceWith(makeSvgAvatar()); };
+                li.appendChild(img);
+            } else { li.appendChild(makeSvgAvatar()); }
+            const span = document.createElement('span');
+            span.style.cssText = 'font-size:0.85rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            span.title = npub; span.textContent = displayName;
+            li.appendChild(span);
+            const btn = document.createElement('button');
+            btn.textContent = 'Sign out'; btn.className = 'outline secondary';
+            btn.style.cssText = 'margin:0;padding:0.25rem 0.6rem;font-size:0.75rem;white-space:nowrap;';
+            btn.addEventListener('click', () => { auth.logoutAll(); Sync.cancelSync(); location.reload(); });
+            li.appendChild(btn);
+            navList.appendChild(li);
+        }
 
-            if (Clerk.isSignedIn) {
-                // Render full UI
-                navBar.style.display = '';
-                mainContent.style.display = '';
-                // Remove sign-in overlay if present
-                const signInDiv = document.getElementById('sign-in');
-                if (signInDiv) signInDiv.remove();
-                // Mount user button in header (far right)
-                let userButtonDiv = document.getElementById('user-button');
-                if (!userButtonDiv) {
-                    userButtonDiv = document.createElement('div');
-                    userButtonDiv.id = 'user-button';
-                    userButtonDiv.style.display = 'inline-block';
-                    userButtonDiv.style.float = 'right';
-                    userButtonDiv.style.marginLeft = '1rem';
-                    // Find the rightmost <ul> in navBar
-                    const navLists = navBar.querySelectorAll('ul');
-                    if (navLists.length > 1) {
-                        navLists[1].appendChild(userButtonDiv);
-                    } else {
-                        navBar.appendChild(userButtonDiv);
-                    }
-                }
-                Clerk.mountUserButton(userButtonDiv);
+        // ── Login overlay ──────────────────────────────────────────────
+
+        const ICONS = {
+            extension: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+            deeplink: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+            qr: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="3" height="3"/></svg>',
+            paste: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>'
+        };
+
+        const CONNECT_OPTIONS = [
+            { key:'extension', label:'Browser Extension', hint:'nos2x, Alby, Flamingo', icon:ICONS.extension, needsExt:true },
+            { key:'deeplink',  label:'Open Signer Mobile App', hint:'Amber, Keystache, or other mobile signer', icon:ICONS.deeplink },
+            { key:'qr',        label:'Show QR for Mobile Signer', hint:'Display a QR code for your mobile signer to scan', icon:ICONS.qr },
+            { key:'paste',     label:'Paste Connection URL', hint:'Paste a bunker:// or nostrconnect:// URL', icon:ICONS.paste }
+        ];
+
+        function getConnectOrder() {
+            const hasExt = auth.hasNip07();
+            const { isMobile } = detectPlatform();
+            let order;
+            if (hasExt) {
+                order = ['extension', 'qr', 'paste', 'deeplink'];
+            } else if (isMobile) {
+                order = ['deeplink', 'paste', 'qr', 'extension'];
             } else {
-                // Render only header bar with 'CouchSitter', remove rest
-                navBar.style.display = '';
-                mainContent.style.display = 'none';
-                // Remove all children from mainContent
-                while (mainContent.firstChild) {
-                    mainContent.removeChild(mainContent.firstChild);
+                order = ['qr', 'paste', 'deeplink', 'extension'];
+            }
+            return order;
+        }
+
+        // ── Sub-views within the overlay ──
+        let currentQrSigner = null;
+
+        function csEl(id) { return document.getElementById(id); }
+
+        function csHideAll() {
+            ['cs-view-options','cs-view-qr','cs-view-paste','cs-view-status'].forEach(id => {
+                const el = csEl(id);
+                if (el) el.classList.add('cs-hidden');
+            });
+        }
+
+        function csSetTitle(title, sub) {
+            const h = csEl('cs-title');
+            const p = csEl('cs-subtitle');
+            if (h) h.textContent = title;
+            if (p) p.textContent = sub || '';
+        }
+
+        function csShowStatus(html, cls) {
+            csHideAll();
+            const el = csEl('cs-status');
+            if (!el) return;
+            el.className = 'cs-status ' + (cls || '');
+            el.innerHTML = html;
+            el.classList.remove('cs-hidden');
+            csEl('cs-view-status')?.classList.remove('cs-hidden');
+        }
+
+        function csShowLoading(msg) {
+            csSetTitle('Couch-Sitter', msg);
+            csShowStatus('<div class="cs-spinner"></div><span>' + msg + '</span>', 'loading');
+        }
+
+        function csShowError(msg) {
+            csShowStatus(msg, 'error');
+        }
+
+        function showLoginOverlay() {
+            if (csEl('cs-login')) return;
+            const order = getConnectOrder();
+            const hasExt = auth.hasNip07();
+
+            const optionsHTML = order.map(key => {
+                const opt = CONNECT_OPTIONS.find(o => o.key === key);
+                if (!opt) return '';
+                const disabled = opt.needsExt && !hasExt;
+                const disabledAttr = disabled ? ' disabled' : '';
+                const hintText = disabled ? 'No extension detected' : opt.hint;
+                return `<button class="cs-opt" data-action="${key}"${disabledAttr}>` +
+                    `<span class="cs-icon">${opt.icon}</span>` +
+                    `<span class="cs-label">${opt.label}<small>${hintText}</small></span>` +
+                    `</button>`;
+            }).join('');
+
+            const el = document.createElement('div');
+            el.id = 'cs-login';
+            el.innerHTML = `
+                <div class="cs-card">
+                    <div class="cs-header">
+                        <h2 id="cs-title">Couch-Sitter</h2>
+                        <p id="cs-subtitle">Choose how to sign in</p>
+                    </div>
+
+                    <!-- Status (loading / error) -->
+                    <div id="cs-view-status" class="cs-hidden">
+                        <div id="cs-status" class="cs-status"></div>
+                    </div>
+
+                    <!-- Options view -->
+                    <div id="cs-view-options" class="cs-options">
+                        <div class="cs-group-label">Connect with Nostr signer</div>
+                        ${optionsHTML}
+                        <div class="cs-guest">
+                            <button id="cs-guest-btn">Just trying things out? <strong>Use a Dev Key</strong></button>
+                        </div>
+                    </div>
+
+                    <!-- QR view -->
+                    <div id="cs-view-qr" class="cs-qr-wrap cs-hidden">
+                        <div class="cs-qr-frame"><img id="cs-qr-img" src="" alt="QR"></div>
+                        <div id="cs-qr-uri" class="cs-qr-uri"></div>
+                        <div id="cs-qr-countdown" class="cs-countdown"></div>
+                        <p id="cs-qr-status" style="color:#71717a;font-size:13px;">Waiting for signer...</p>
+                        <button class="cs-btn cs-btn-ghost" id="cs-qr-cancel">Cancel</button>
+                    </div>
+
+                    <!-- Paste view -->
+                    <div id="cs-view-paste" class="cs-hidden">
+                        <div class="cs-paste-row">
+                            <input type="text" id="cs-paste-input" placeholder="bunker:// or nostrconnect://" spellcheck="false" autocomplete="off">
+                        </div>
+                        <div style="display:flex;gap:8px;margin-top:10px;">
+                            <button class="cs-btn cs-btn-primary" id="cs-paste-go" style="flex:1;">Connect</button>
+                            <button class="cs-btn cs-btn-ghost" id="cs-paste-back">Back</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(el);
+
+            // ── Wire up option buttons ──
+            el.querySelectorAll('.cs-opt[data-action]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const action = btn.dataset.action;
+                    if (action === 'extension') doExtension();
+                    else if (action === 'deeplink') doDeepLink();
+                    else if (action === 'qr') doQR();
+                    else if (action === 'paste') showPasteView();
+                });
+            });
+
+            csEl('cs-guest-btn')?.addEventListener('click', () => flow.generateDevKey());
+            csEl('cs-qr-cancel')?.addEventListener('click', () => cancelQR());
+            csEl('cs-paste-go')?.addEventListener('click', () => doPaste());
+            csEl('cs-paste-back')?.addEventListener('click', () => showOptionsView());
+        }
+
+        function hideLoginOverlay() {
+            csEl('cs-login')?.remove();
+        }
+
+        function showOptionsView() {
+            csHideAll();
+            csSetTitle('Couch-Sitter', 'Choose how to sign in');
+            csEl('cs-view-options')?.classList.remove('cs-hidden');
+        }
+
+        function showPasteView() {
+            csHideAll();
+            csSetTitle('Connect', 'Paste a bunker:// or nostrconnect:// URL');
+            csEl('cs-view-paste')?.classList.remove('cs-hidden');
+            csEl('cs-paste-input')?.focus();
+        }
+
+        // ── Actions ──
+
+        async function doExtension() {
+            csShowLoading('Waiting for browser extension...');
+            try {
+                const pubkey = await auth.connectExtension();
+                await flow.onConnected(pubkey);
+            } catch (e) {
+                showOptionsView();
+                csShowError(e.message || 'Extension login failed');
+            }
+        }
+
+        async function doDeepLink() {
+            csShowLoading('Opening signer app...');
+            try {
+                const session = auth.createNip46Session({ name: 'Couch-Sitter', url: location.origin });
+                currentQrSigner = session.signer;
+                window.location.href = session.uri;
+                const pubkey = await auth.finalizeNip46(session.signer, 120000, (stage) => {
+                    if (stage === 'connected') csShowLoading('Signer connected, getting identity...');
+                });
+                await flow.onConnected(pubkey);
+            } catch (e) {
+                showOptionsView();
+                csShowError(e.message || 'Deep link login failed');
+            }
+        }
+
+        let qrCountdownTimer = null;
+
+        async function doQR() {
+            csHideAll();
+            csSetTitle('Nostr Connect', 'Scan QR with your signer app');
+            csEl('cs-view-qr')?.classList.remove('cs-hidden');
+            csEl('cs-qr-status').textContent = 'Generating...';
+
+            try {
+                const session = auth.createNip46Session({ name: 'Couch-Sitter', url: location.origin });
+                currentQrSigner = session.signer;
+                csEl('cs-qr-uri').textContent = session.uri;
+                csEl('cs-qr-img').src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(session.uri)}`;
+                csEl('cs-qr-status').textContent = 'Waiting for signer...';
+
+                // Start countdown
+                let remaining = 120;
+                const cdEl = csEl('cs-qr-countdown');
+                const renderCd = () => {
+                    const m = Math.floor(remaining / 60);
+                    const s = remaining % 60;
+                    if (cdEl) cdEl.textContent = `${m}:${String(s).padStart(2, '0')}`;
+                };
+                renderCd();
+                qrCountdownTimer = setInterval(() => { remaining--; if (remaining <= 0) { clearInterval(qrCountdownTimer); qrCountdownTimer = null; } renderCd(); }, 1000);
+
+                const pubkey = await auth.finalizeNip46(session.signer, 120000, (stage) => {
+                    if (stage === 'connecting') csEl('cs-qr-status').textContent = 'Waiting for signer...';
+                    else if (stage === 'connected') {
+                        if (qrCountdownTimer) { clearInterval(qrCountdownTimer); qrCountdownTimer = null; }
+                        csShowLoading('Signer connected, getting identity...');
+                    }
+                });
+                if (qrCountdownTimer) { clearInterval(qrCountdownTimer); qrCountdownTimer = null; }
+                await flow.onConnected(pubkey);
+            } catch (e) {
+                if (qrCountdownTimer) { clearInterval(qrCountdownTimer); qrCountdownTimer = null; }
+                if (e.message?.includes('cancelled')) return;
+                showOptionsView();
+                csShowError(e.message || 'QR login failed');
+            }
+        }
+
+        function cancelQR() {
+            if (qrCountdownTimer) { clearInterval(qrCountdownTimer); qrCountdownTimer = null; }
+            if (currentQrSigner) {
+                try { currentQrSigner.disconnect(); } catch (_) {}
+                currentQrSigner = null;
+            }
+            showOptionsView();
+        }
+
+        async function doPaste() {
+            let uri = (csEl('cs-paste-input')?.value || '').trim();
+            if (!uri) return;
+            if (uri.startsWith('nostrconnect://')) uri = uri.replace('nostrconnect://', 'bunker://');
+            if (!uri.startsWith('bunker://')) {
+                csShowError('Paste a bunker:// or nostrconnect:// URL from your signer');
+                return;
+            }
+            csShowLoading('Reaching remote signer via relay...');
+            try {
+                const pubkey = await auth.connectBunker(uri, 120000, {
+                    onAuthUrl: (url) => {
+                        csSetTitle('Approve Connection', 'Open your signer app and approve');
+                        csShowStatus('<a href="' + url + '" target="_blank" style="color:#6366f1;text-decoration:underline;">Open signer app</a>', 'loading');
+                    }
+                });
+                await flow.onConnected(pubkey);
+            } catch (e) {
+                showOptionsView();
+                csShowError(e.message || 'Connection failed');
+            }
+        }
+
+        // ── Flow (for generateDevKey and onConnected) ─────────────────
+        const flow = new NostrLoginFlow(auth, {
+            appName: 'Couch-Sitter',
+            onStateChange: () => {},
+            onConnected: async (pubkey) => {
+                hideLoginOverlay();
+                document.querySelector('nav.container-fluid').style.display = '';
+                document.querySelector('main.container').style.display = '';
+                const opts = await DB.getOptions();
+                // Empty / unset → same-origin Pages Function at /__api__.
+                const effectiveUrl = opts.couchDbUrl || (location.origin + '/__api__');
+                const username = pubkey.slice(0, 16);
+                DB.setRemoteIdentity(effectiveUrl, username);
+                DB.init();
+                window.Auth.setMycouchBaseUrl(opts.couchDbUrl || '');
+                // Learn the origin the worker verifies envelopes against,
+                // before any signed request fires (tenant init / sync).
+                await window.Auth.resolveSignOrigin();
+                try {
+                    window.tenantManager = new TenantManager(effectiveUrl);
+                    await window.tenantManager.initializeTenantContext();
+                } catch (e) {
+                    console.warn('[tenant] init failed — running offline:', e.message || e);
                 }
-                // Optionally, mount Clerk sign-in UI as overlay
-                if (!document.getElementById('sign-in')) {
-                    const signInDiv = document.createElement('div');
-                    signInDiv.id = 'sign-in';
-                    signInDiv.style.position = 'fixed';
-                    signInDiv.style.top = '0';
-                    signInDiv.style.left = '0';
-                    signInDiv.style.width = '100vw';
-                    signInDiv.style.height = '100vh';
-                    signInDiv.style.background = 'var(--pico-background-color, #222)';
-                    signInDiv.style.zIndex = '1000';
-                    signInDiv.style.display = 'flex';
-                    signInDiv.style.alignItems = 'center';
-                    signInDiv.style.justifyContent = 'center';
-                    document.body.appendChild(signInDiv);
-                    Clerk.mountSignIn(signInDiv);
-                }
+                Sync.setupSync(null, effectiveUrl).catch(e => {
+                    console.warn('[sync] setup failed — running offline:', e.message || e);
+                });
+                renderUserChip(pubkey, {});
+                fetchNostrProfile(pubkey).then(p => { if (p.name || p.picture) renderUserChip(pubkey, p); }).catch(() => {});
+                window.dispatchEvent(new CustomEvent('nostr-connected', { detail: { pubkey } }));
+            },
+            onError: (err) => {
+                console.error('[Nostr] error:', err);
+                csShowError(err.message || 'Login failed');
             }
         });
+
+        // ── Boot ───────────────────────────────────────────────────────
+        async function boot() {
+            document.querySelector('nav.container-fluid').style.display = 'none';
+            document.querySelector('main.container').style.display = 'none';
+
+            if (auth.hasSavedSession()) {
+                showLoginOverlay();
+                csShowLoading('Restoring session...');
+                try {
+                    const pubkey = await auth.restoreSession(15000);
+                    if (pubkey) {
+                        await flow.onConnected(pubkey);
+                        return;
+                    }
+                } catch (e) {
+                    console.warn('[boot] Session restore failed:', e);
+                }
+                showOptionsView();
+            } else {
+                showLoginOverlay();
+            }
+
+            // Poll for late-loading extensions (nos2x injects after module scripts)
+            if (!auth.hasNip07()) {
+                let n = 0;
+                const poll = setInterval(() => {
+                    n++;
+                    if (auth.hasNip07()) {
+                        // Rebuild overlay to include the extension option
+                        hideLoginOverlay();
+                        showLoginOverlay();
+                        clearInterval(poll);
+                    } else if (n >= 20) clearInterval(poll);
+                }, 100);
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', boot);
+        } else {
+            boot();
+        }
     </script>
 
     <!-- Service Worker Registration -->
@@ -141,7 +567,7 @@
                 <li><a href="#" @click.prevent="currentView = 'users'"
                         :class="{ active: currentView === 'users' }">Users</a></li>
                 <li><a href="#" @click.prevent="currentView = 'sessions'"
-                        :class="{ active: currentView === 'sessions' }">Sessions</a></li>
+                        :class="{ active: currentView === 'sessions' }">Session</a></li>
                 <li><a href="#" @click.prevent="currentView = 'audit-logs'"
                         :class="{ active: currentView === 'audit-logs' }">Audit Logs</a></li>
                 <li><a href="#" @click.prevent="currentView = 'settings'"
@@ -190,21 +616,6 @@
                                 <small>CouchDB database name (auto-generated from app name if empty)</small>
                             </label>
 
-                            <label>
-                                Clerk Issuer URL
-                                <input type="text" x-model="newApplication.clerkIssuerId"
-                                    placeholder="https://issuer.clerk.accounts.dev" />
-                                <small>Clerk JWT issuer URL for this app (optional)</small>
-                            </label>
-
-                            <label>
-                                Clerk Secret Key
-                                <input type="password" x-model="newApplication.clerkSecretKey"
-                                    placeholder="sk_test_..." />
-                                <small>Clerk Secret Key for backend API access (sk_test_... or sk_live_...)</small>
-                            </label>
-
-
                         </div>
                         <footer
                             style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
@@ -227,9 +638,6 @@
                                 <div style="margin-top: 0.75rem; font-size: 0.85rem;">
                                     <p style="margin: 0.25rem 0;"><strong>Database:</strong> <code
                                             x-text="app.databaseName"></code></p>
-                                    <p x-show="app.clerkIssuerId" style="margin: 0.25rem 0;"><strong>Clerk:</strong>
-                                        <small style="word-break: break-all;" x-text="app.clerkIssuerId"></small>
-                                    </p>
                                     <p style="margin: 0.25rem 0; color: var(--pico-muted-color);"><small>Created: <span
                                                 x-text="new Date(app.createdAt).toLocaleDateString()"></span></small>
                                     </p>
@@ -516,57 +924,49 @@
             <div x-show="currentView === 'sessions'">
                 <hgroup>
                     <h2>Sessions</h2>
-                    <p>View and manage user sessions</p>
+                    <p>Connected Nostr identities</p>
                 </hgroup>
 
-                <!-- Sessions Table -->
-                <div style="overflow-x: auto;">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Session ID</th>
-                                <th>User ID</th>
-                                <th>Tenant ID</th>
-                                <th>Application</th>
-                                <th>Created</th>
-                                <th>Last Activity</th>
-                                <th>Status</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <template x-for="session in sessions" :key="session._id">
+                <template x-if="nostrAccounts.length > 0">
+                    <div style="overflow-x:auto">
+                        <table>
+                            <thead>
                                 <tr>
-                                    <td style="font-size: 0.75rem; font-family: monospace; word-break: break-all;" x-text="session._id"></td>
-                                    <td>
-                                        <div>
-                                            <strong x-text="getUserName(session.user_id || session.userId)"></strong><br/>
-                                            <small style="color: var(--pico-muted-color);" x-text="(session.user_id || session.userId || '').substring(0, 8)"></small>
-                                        </div>
-                                    </td>
-                                    <td>
-                                        <div>
-                                            <strong x-text="getTenantName(session.active_tenant_id || session.tenantId)"></strong><br/>
-                                            <small x-show="(session.active_tenant_id || session.tenantId) && getTenantName(session.active_tenant_id || session.tenantId) === (session.active_tenant_id || session.tenantId)" style="color: var(--pico-muted-color);" x-text="(session.active_tenant_id || session.tenantId).substring(0, 8)"></small>
-                                        </div>
-                                    </td>
-                                    <td x-text="getApplicationName(getSessionApplicationId(session))"></td>
-                                    <td style="font-size: 0.9rem;" x-text="(session.created_at || session.createdAt) ? new Date(session.created_at || session.createdAt).toLocaleDateString() : '-'"></td>
-                                    <td style="font-size: 0.9rem;" x-text="(session.lastActivityAt || session.last_activity_at) ? new Date(session.lastActivityAt || session.last_activity_at).toLocaleString() : '-'"></td>
-                                    <td>
-                                        <span :style="session.status === 'active' ? 'color: var(--pico-form-element-valid-border-color);' : 'color: var(--pico-muted-color);'"
-                                            x-text="session.status || 'active'"></span>
-                                    </td>
-                                    <td>
-                                        <button @click="deleteSession(session._id)" class="secondary outline"
-                                            style="padding: 0.375rem 0.75rem; font-size: 0.85rem; background: var(--pico-del-color, #c0392b); color: white;">Delete</button>
-                                    </td>
+                                    <th>Identity</th>
+                                    <th>Connection</th>
+                                    <th>Token</th>
+                                    <th>Actions</th>
                                 </tr>
-                            </template>
-                        </tbody>
-                    </table>
-                    <p x-show="sessions.length === 0" class="empty-state">No sessions found.</p>
-                </div>
+                            </thead>
+                            <tbody>
+                                <template x-for="acct in nostrAccounts" :key="acct.pubkey">
+                                    <tr :style="acct.isActive ? 'background:var(--pico-primary-focus)' : ''">
+                                        <td>
+                                            <div style="font-family:monospace; font-size:0.85rem; word-break:break-all" x-text="acct.npub"></div>
+                                            <small style="color:var(--pico-muted-color)" x-text="acct.isActive ? 'Active' : ''"></small>
+                                        </td>
+                                        <td x-text="acct.typeLabel"></td>
+                                        <td>
+                                            <span x-show="acct.hasToken" style="color:var(--pico-form-element-valid-border-color)">Active</span>
+                                            <span x-show="acct.isActive && !acct.hasToken" style="color:var(--pico-del-color)">Expired</span>
+                                            <span x-show="!acct.isActive" style="color:var(--pico-muted-color)">&mdash;</span>
+                                        </td>
+                                        <td>
+                                            <div style="display:flex; gap:0.5rem; flex-wrap:wrap">
+                                                <button x-show="!acct.isActive" @click="switchAccount(acct.pubkey)" class="outline"
+                                                    style="padding:0.25rem 0.75rem; font-size:0.85rem">Switch</button>
+                                                <button @click="disconnectAccount(acct.pubkey)" class="secondary outline"
+                                                    style="padding:0.25rem 0.75rem; font-size:0.85rem">Sign Out</button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+
+                <p x-show="nostrAccounts.length === 0" class="empty-state">No active sessions.</p>
             </div>
 
             <!-- Audit Logs View -->
@@ -715,7 +1115,7 @@
                             <label style="flex: 1; margin: 0;">
                                 Database URL:
                                 <input type="text" x-model="options.couchDbUrl" 
-                                    placeholder="http://argw.com:5985/" />
+                                    placeholder="(empty = same origin via /__api__)" />
                                 <small>MyCouch proxy URL for bidirectional sync</small>
                             </label>
                             <button @click="saveOptions()" style="margin: 0; white-space: nowrap;">Save & Connect</button>

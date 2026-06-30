@@ -1,0 +1,8 @@
+name = "couch-sitter"
+compatibility_date = "2025-05-01"
+pages_build_output_dir = "."
+
+# The proxy function (`functions/__api__/[[path]].js`) handles routing to
+# the deployed mycouch worker. No service binding needed — local dev
+# fetches the worker URL directly; a future Pages deployment can add a
+# [[services]] binding and the proxy will prefer it automatically.

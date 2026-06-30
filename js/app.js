@@ -10,7 +10,7 @@ document.addEventListener('alpine:init', () => {
         tenantMap: new Map(), // O(1) lookup by tenantId
         users: [],
         deletedUsers: [],
-        sessions: [],
+        nostrAccounts: [],
         selectedApplicationId: null,
 
         // UI state
@@ -34,8 +34,6 @@ document.addEventListener('alpine:init', () => {
             name: '',
             description: '',
             databaseName: '',
-            clerkIssuerId: '',
-            clerkSecretKey: ''
         },
         newTenant: {
             name: '',
@@ -88,7 +86,7 @@ document.addEventListener('alpine:init', () => {
               await this.loadAllTenants();
               await this.loadUsers();
               await this.loadDeletedTenants();
-              await this.loadSessions();
+              this.refreshNostrSession();
               this.isLoading = false;
 
              // Setup sync if URL is configured
@@ -110,19 +108,19 @@ document.addEventListener('alpine:init', () => {
                  }
              }, { deep: true });
 
-             // Listen for sync changes to update UI
+             // Reload admin lists when sync applies remote changes. The new
+             // sync layer dispatches `db-sync-change` with { catchup|polled,
+             // count } for batch pulls or { seq, doc_id } for a single live
+             // change — reload only when something actually arrived.
             window.addEventListener('db-sync-change', async (e) => {
-                const info = e.detail.info;
-                if (info && info.direction === 'pull') {
-                    console.log('Remote changes received, reloading data...');
-                    // Reload all data to reflect remote changes
-                    // We could be more selective based on changed docs, but this is safer for now
-                    await this.loadApplications();
-                    await this.loadAllTenants();
-                    await this.loadUsers();
-                    await this.loadDeletedTenants();
-                    await this.loadDeletedUsers();
-                }
+                const d = e.detail || {};
+                const hasChanges = (typeof d.count === 'number' && d.count > 0) || !!d.doc_id;
+                if (!hasChanges) return;
+                await this.loadApplications();
+                await this.loadAllTenants();
+                await this.loadUsers();
+                await this.loadDeletedTenants();
+                await this.loadDeletedUsers();
             });
 
             // Listen for sync status changes
@@ -131,7 +129,7 @@ document.addEventListener('alpine:init', () => {
             });
 
             window.addEventListener('db-sync-paused', (e) => {
-                this.syncStatus = e.detail.error ? 'error' : 'paused';
+                this.syncStatus = e.detail?.error ? 'error' : 'paused';
             });
 
             window.addEventListener('db-sync-error', (e) => {
@@ -167,9 +165,9 @@ document.addEventListener('alpine:init', () => {
                 }
 
                 // Default sync URL if missing
-                if (!this.options.couchDbUrl) {
-                    console.log('🔧 Setting default CouchDB URL');
-                    this.options.couchDbUrl = 'http://localhost:5985';
+                if (this.options.couchDbUrl === 'http://localhost:5985' || this.options.couchDbUrl === 'http://argw.com:5985' || this.options.couchDbUrl === 'https://db.argw.com') {
+                    console.log('🔧 Migrating legacy default CouchDB URL → same-origin /__api__');
+                    this.options.couchDbUrl = '';
                     await this.saveOptions();
                 }
             } catch (e) {
@@ -194,8 +192,6 @@ document.addEventListener('alpine:init', () => {
                 name: '',
                 description: '',
                 databaseName: '',
-                clerkIssuerId: '',
-                clerkSecretKey: ''
             };
         },
 
@@ -211,8 +207,6 @@ document.addEventListener('alpine:init', () => {
                 name: app.name,
                 description: app.description || '',
                 databaseName: app.databaseName || '',
-                clerkIssuerId: app.clerkIssuerId || '',
-                clerkSecretKey: app.clerkSecretKey || ''
             };
             this.showAddApplication = true;
         },
@@ -244,8 +238,6 @@ document.addEventListener('alpine:init', () => {
                         name: this.newApplication.name,
                         description: this.newApplication.description,
                         databaseName: this.newApplication.databaseName,
-                        clerkIssuerId: this.newApplication.clerkIssuerId,
-                        clerkSecretKey: this.newApplication.clerkSecretKey
                     });
                 } else {
                     // Create new
@@ -308,7 +300,6 @@ document.addEventListener('alpine:init', () => {
                 name: '',
                 description: '',
                 databaseName: '',
-                clerkIssuerId: ''
             };
         },
 
@@ -806,8 +797,6 @@ document.addEventListener('alpine:init', () => {
             this.auditLogsPagination.skip = skip;
 
             try {
-                console.log('[loadAuditLogs] Starting...');
-                
                 // Build query parameters
                 const params = new URLSearchParams();
                 params.append('limit', this.auditLogsPagination.limit);
@@ -816,37 +805,16 @@ document.addEventListener('alpine:init', () => {
                 if (this.auditLogsFilters.status) params.append('status', this.auditLogsFilters.status);
                 if (this.auditLogsFilters.user_id) params.append('user_id', this.auditLogsFilters.user_id);
 
-                console.log('[loadAuditLogs] CouchDB URL:', this.options.couchDbUrl);
-                console.log('[loadAuditLogs] Query params:', params.toString());
+                // Empty couchDbUrl → same-origin Pages proxy at /__api__.
+                const base = (this.options.couchDbUrl || (location.origin + '/__api__')).replace(/\/+$/, '');
+                const url = `${base}/admin/auth-logs?${params}`;
 
-                // Get JWT token
-                console.log('[loadAuditLogs] Getting JWT token...');
-                const token = await window.Clerk.session.getToken();
-                console.log('[loadAuditLogs] Token received:', token ? 'yes' : 'no');
-                
-                if (!token) {
-                    this.auditLogsError = 'Not authenticated';
-                    this.auditLogsLoading = false;
-                    return;
-                }
-
-                // Fetch logs from proxy endpoint
-                const url = `${this.options.couchDbUrl}/admin/auth-logs?${params}`;
-                console.log('[loadAuditLogs] Fetching from:', url);
-                
-                const response = await fetch(url, {
+                const response = await window.Auth.fetchWithAuth(url, {
                     method: 'GET',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    }
                 });
-
-                console.log('[loadAuditLogs] Response status:', response.status);
 
                 if (!response.ok) {
                     const error = await response.json().catch(() => ({}));
-                    console.error('[loadAuditLogs] Error response:', error);
                     this.auditLogsError = error.detail || `Failed to load logs (${response.status})`;
                     this.auditLogs = [];
                     this.auditLogsLoading = false;
@@ -854,13 +822,10 @@ document.addEventListener('alpine:init', () => {
                 }
 
                 const data = await response.json();
-                console.log('[loadAuditLogs] Data received:', data);
                 this.auditLogs = data.docs || [];
-                
+
                 // Don't show total count - just show what we got
                 this.auditLogsPagination.total = data.docs.length;
-
-                console.log(`[loadAuditLogs] Loaded ${this.auditLogs.length} audit logs`);
             } catch (err) {
                 console.error('[loadAuditLogs] Error:', err);
                 this.auditLogsError = err.message || 'Failed to load audit logs';
@@ -880,44 +845,56 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        // Sessions methods
-        async loadSessions() {
-            try {
-                this.sessions = await DB.getAllSessions();
-            } catch (err) {
-                console.error('Failed to load sessions:', err);
-                this.sessions = [];
+        // Nostr session info
+        refreshNostrSession() {
+            const a = window.Auth?._auth;
+            if (!a) {
+                this.nostrAccounts = [];
+                return;
             }
+            const typeLabels = { nip07: 'Browser Extension (NIP-07)', nip46: 'Remote Signer (NIP-46)', local: 'Dev Key (local)' };
+            const status = window.Auth.getAuthStatus();
+            this.nostrAccounts = a.listAccounts().map(acct => ({
+                pubkey: acct.pubkey,
+                npub: acct.npub,
+                type: acct.type,
+                typeLabel: typeLabels[acct.type] || acct.type,
+                isActive: acct.isActive,
+                // MNA1 has no token/expiry. "hasToken" tracks live auth state.
+                hasToken: acct.isActive && status.isAuthenticated,
+                tokenExpires: null,
+            }));
         },
 
-        getSessionApplicationId(session) {
-            if (!session) return null;
-            const tenantId = session.active_tenant_id || session.tenantId;
-            if (!tenantId) return null;
-            const tenant = this.tenants.find(t => t._id === tenantId);
-            return tenant ? tenant.applicationId : null;
+        async switchAccount(pubkey) {
+            const a = window.Auth?._auth;
+            if (!a) return;
+            a.switchAccount(pubkey);
+            this.refreshNostrSession();
         },
 
-        async deleteSession(id) {
-            const session = this.sessions.find(s => s._id === id);
-            if (!session) return;
-
+        async disconnectAccount(pubkey) {
+            const a = window.Auth?._auth;
+            if (!a) return;
+            const npub = this.nostrAccounts.find(x => x.pubkey === pubkey)?.npub || pubkey.slice(0, 16);
+            const isActive = a.getActivePubkey() === pubkey;
             const confirmed = await this.showConfirmation(
-                'Delete Session',
-                `Hard delete session for user ${session.user_id || session.userId || 'unknown'}? This will remove the document permanently.`,
-                'Delete',
-                true
+                'Disconnect',
+                `Sign out ${npub.slice(0, 20)}...?`,
+                'Sign Out',
+                true,
             );
-
             if (confirmed) {
-                try {
-                    await DB.deleteSession(id);
-                    await this.loadSessions();
-                    this.showSnackbar('Session permanently deleted');
-                } catch (err) {
-                    console.error('Error deleting session:', err);
-                    alert('Failed to delete session: ' + err.message);
+                a.logout(pubkey);
+                if (isActive) {
+                    const remaining = a.listAccounts();
+                    if (remaining.length > 0) {
+                        await this.switchAccount(remaining[0].pubkey);
+                    } else {
+                        window.location.reload();
+                    }
                 }
+                this.refreshNostrSession();
             }
         }
     }));
