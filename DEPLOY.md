@@ -131,8 +131,24 @@ writes `change_log` (WS broadcast → clients refresh), cascade-deletes
 `tenant_members` (`cf-tenant/src/service.rs::delete`). Leaves `invitations`
 rows (harmless; they age out) and any payload docs (none for unused tenants).
 
-Raw `DELETE FROM documents ...` via D1 is discouraged: it skips the change_log
-/ WS broadcast, so open clients keep showing the stale tenant.
+### Bulk cleanup of any doc (users/apps/tenants) with LIVE push
+`scripts/live-delete.sh <db_id> <doc_id...>` deletes **through the worker's
+`DELETE /:db/:id`** (signed via `mycouch-rs/scripts/sign.py`'s dev key), so it
+runs the real LWW tombstone **and** broadcasts a `change` frame → open admin
+tabs drop the row live (no refresh). `delete_doc` has no ownership gate, so this
+works for docs owned by any identity — the reason to use it over the owner-only
+`/api/tenants/:id`. Verified end-to-end 2026-06-30.
+```sh
+scripts/live-delete.sh couch-sitter user_abc123 tenant_xyz
+```
+
+Why the live push works: the admin WS connects to `/couch-sitter/_ws` (no
+tenant) → Hub DO `couch-sitter:__null__`; `delete_doc` calls `notify_change`
+with `tenant_id:None` → same DO → `sync.js` fires `db-sync-change` → `app.js`
+reloads the lists. Raw `UPDATE documents SET deleted=1` via `wrangler d1
+execute` writes a valid tombstone **but never runs worker code**, so
+`notify_change` never fires — clients only catch up on refresh. Use raw D1 only
+when you deliberately don't need live push; otherwise prefer `live-delete.sh`.
 
 ## Change log / open items
 
