@@ -13,7 +13,7 @@
 #
 # IPv6 quirk on the dev workstation: wrangler may fail 1–3 times with a
 # bogus "fetch failed". This script retries automatically. See
-# `cf-migration/AGENTS.md`.
+# `cf-infra/AGENTS.md`.
 
 set -euo pipefail
 cd "$(dirname "$0")"

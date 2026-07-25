@@ -177,6 +177,27 @@ window.Auth = {
     },
 
     // ---------------------------------------------------------------
+    // Audit trail — record a client-observed auth event (login / logout /
+    // tenant_switch). The worker stamps identity/time/ip from the verified
+    // envelope, so `user_id` can't be spoofed. Best-effort: a logging
+    // failure must never break the auth action that triggered it, so this
+    // swallows all errors and requires an active identity to sign with.
+    // ---------------------------------------------------------------
+    async logAuthEvent(action, status = 'success', extra = {}) {
+        if (!this._auth) return;
+        try {
+            const base = (this._mycouchBaseUrl || (location.origin + '/__api__')).replace(/\/+$/, '');
+            await this.fetchWithAuth(base + '/api/auth-logs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action, status, ...extra }),
+            });
+        } catch (e) {
+            console.warn('[Auth] logAuthEvent failed:', e?.message || e);
+        }
+    },
+
+    // ---------------------------------------------------------------
     // Compat shims — MNA1 has no Bearer token. Callers that still ask
     // for one (invitation accept flow, settings diagnostics display)
     // belong to C.11 / tenant-manager territory. Return null with a

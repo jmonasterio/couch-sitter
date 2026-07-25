@@ -22,7 +22,7 @@ DB_ID="$1"; shift
 
 WORKER="${MYCOUCH_URL:-https://mycouch.throbbing-heart-1d51.workers.dev}"
 RSDIR="${MYCOUCH_RS_DIR:-/c/github/mycouch-rs}"     # holds scripts/sign.py + workers/mycouch
-ENVFILE="${CF_ENV:-/c/github/cf-migration/.env}"
+ENVFILE="${CF_ENV:-/c/github/cf-infra/.env}"
 WRDIR="$RSDIR/workers/mycouch"
 
 [ -f "$ENVFILE" ] && { set -a; . "$ENVFILE"; set +a; }

@@ -911,15 +911,54 @@ async function signNip98(signer, url, method, body, options = {}) {
 // RELAY POOL
 // ============================================================================
 
+/**
+ * RelayPool — manages WebSocket connections to Nostr relays.
+ *
+ * Connection model (NIP-01): a client SHOULD hold a SINGLE WebSocket per relay
+ * and reuse it for all subscriptions/publishes. `connect(url)` returns the
+ * existing live socket when one is present rather than dialing again.
+ *
+ * Failure handling (negative cache / backoff): NIP-46 signing under MNA1 signs
+ * one event PER request, and every publish/subscribe calls `tryConnect`. If a
+ * relay is unreachable, re-dialing it on each request produces a storm of
+ * `WebSocket … failed` errors — each a fresh socket that waits up to
+ * `connectionTimeout`. To honor the "one persistent connection" intent, a relay
+ * whose *dial* fails is recorded in `failedRelays` with a timestamp; subsequent
+ * `connect` calls fast-fail (throw an error tagged `{ cooldown: true }`, so
+ * `tryConnect` returns null) for `retryBackoff` ms instead of opening a new
+ * socket. A successful open clears the entry. A clean close of a
+ * previously-open socket does NOT record a failure — transient drops are free
+ * to reconnect immediately.
+ *
+ * @param {object} [options]
+ * @param {number} [options.connectionTimeout=20000] ms before a pending dial is abandoned
+ * @param {number} [options.pingInterval=30000]      ms between keepalive REQ pings
+ * @param {number} [options.retryBackoff=30000]      ms to skip re-dialing a relay after a failed dial
+ */
 class RelayPool {
   constructor(options = {}) {
     this.relays = new Map(); // url -> { ws, status, queue, pingInterval }
     this.subscriptions = new Map(); // subId -> { filters, relays, callbacks }
     this.connectionTimeout = options.connectionTimeout || 20000; // 20 seconds
     this.pingInterval = options.pingInterval || 30000; // 30 seconds keepalive
+    // ms to skip re-dialing a relay after a failed dial (negative cache).
+    this.retryBackoff = options.retryBackoff || 30000;
+    this.failedRelays = new Map(); // url -> failedAt(ms) of last failed dial
   }
 
   async connect(url) {
+    // Negative cache (NIP-01: one socket per relay, reuse it). Skip a relay
+    // whose dial failed within the last `retryBackoff` ms instead of opening a
+    // brand-new socket on every request — see class doc.
+    const failedAt = this.failedRelays.get(url);
+    if (failedAt !== undefined) {
+      if (Date.now() - failedAt < this.retryBackoff) {
+        const err = new Error(`Relay cooling down: ${url}`);
+        err.cooldown = true;
+        throw err;
+      }
+      this.failedRelays.delete(url);
+    }
     if (this.relays.has(url)) {
       const relay = this.relays.get(url);
       if (relay.status === 'connected') return relay;
@@ -945,11 +984,13 @@ class RelayPool {
     this.relays.set(url, relay);
 
     return new Promise((resolve, reject) => {
+      let opened = false;
       try {
         relay.ws = new WebSocket(url);
       } catch (err) {
         relay.status = 'failed';
         this.relays.delete(url);
+        this.failedRelays.set(url, Date.now());
         reject(err);
         return;
       }
@@ -958,12 +999,15 @@ class RelayPool {
         relay.status = 'failed';
         try { relay.ws.close(); } catch (e) {}
         this.relays.delete(url);
+        this.failedRelays.set(url, Date.now());
         reject(new Error(`Connection timeout: ${url}`));
       }, this.connectionTimeout);
 
       relay.ws.onopen = () => {
         clearTimeout(timeout);
         relay.status = 'connected';
+        opened = true;
+        this.failedRelays.delete(url);
 
         // Start keepalive ping
         relay.pingTimer = setInterval(() => {
@@ -985,6 +1029,7 @@ class RelayPool {
         if (relay.pingTimer) clearInterval(relay.pingTimer);
         relay.status = 'failed';
         this.relays.delete(url);
+        if (!opened) this.failedRelays.set(url, Date.now());
         reject(new Error(`Connection failed: ${url}`));
         relay.queue.forEach(q => q.reject(err));
         relay.queue = [];
@@ -1014,7 +1059,7 @@ class RelayPool {
     try {
       return await this.connect(url);
     } catch (e) {
-      console.warn(`Relay ${url} failed:`, e.message);
+      if (!e.cooldown) console.warn(`Relay ${url} failed:`, e.message);
       return null;
     }
   }
@@ -1127,6 +1172,7 @@ class RelayPool {
     });
     this.relays.clear();
     this.subscriptions.clear();
+    this.failedRelays.clear();
   }
 }
 

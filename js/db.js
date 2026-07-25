@@ -128,6 +128,22 @@ const DB = {
     async setClientId(id) {
         await this.db.meta.put({ key: 'client_id', value: id });
     },
+    // Cold-start cursor recovery. An empty documents store paired with a
+    // non-zero last_seq means the local mirror was lost (cleared IDB rows,
+    // or the historical apply bug that wiped the store) while the cursor
+    // survived — incremental sync would then pull nothing forever. Reset
+    // the cursor so the next catchup/poll re-seeds from seq 0. Safe: a
+    // fresh DB is 0/0 (no-op) and a full re-pull is a few hundred docs.
+    async recoverSyncCursor() {
+        const [docCount, lastSeq] = await Promise.all([
+            this.db.documents.count(),
+            this.getLastSeq(),
+        ]);
+        if (docCount === 0 && lastSeq > 0) {
+            console.warn(`[DB] documents empty but last_seq=${lastSeq} — resetting cursor for full re-sync`);
+            await this.setLastSeq(0);
+        }
+    },
 
     // ---------------------------------------------------------------
     // Sync lifecycle — forwarded to window.Sync. Kept here so app.js's

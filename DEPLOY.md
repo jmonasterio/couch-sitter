@@ -23,7 +23,7 @@ rediscovered every session.
 Account: `Cloudflare@dejasurf.com's Account`
 `CLOUDFLARE_ACCOUNT_ID = 83dfd953af717473fc9fa4da0dc37619`
 
-The API token lives in **`C:\github\cf-migration\.env`** (gitignored, do NOT
+The API token lives in **`C:\github\cf-infra\.env`** (gitignored, do NOT
 copy the value into any tracked file):
 
 ```
@@ -35,7 +35,7 @@ Wrangler reads `CLOUDFLARE_API_TOKEN` from the environment automatically — no
 `wrangler login` needed. Load it per shell:
 
 ```sh
-set -a; . /c/github/cf-migration/.env; set +a
+set -a; . /c/github/cf-infra/.env; set +a
 wrangler whoami   # confirm: prints the account above
 ```
 
@@ -75,6 +75,14 @@ wrangler d1 export mycouch --remote --output mycouch-backup.sql
   `/api/my-tenants` JOINs this, so only tenants you're a member of appear.
 - `invitations(invite_id, token_hash, tenant_id, ..., expires_at, redeemed_at)`.
 - `change_log(seq, db_id, doc_id, tenant_id, version, deleted, occurred_at)`.
+- `auth_logs(id, ts, user_hash, pubkey, action, status, tenant_id, ip, endpoint, detail)`
+  — audit log of client-reported auth events (login/logout/tenant_switch) with
+  server-stamped identity + ip. Read/written via `/api/auth-logs` (GET list with
+  `action`/`status`/`user_id` filters + `limit`/`skip`; POST ingest). No purge job.
+- `attachments(db_id, doc_id, name, size, content_type, etag, created_at)` — index
+  over the R2 blob plane (bytes live in R2 bucket `mycouch-attachments`, key
+  `{db_id}/{doc_id}/{name}`). Strongly-consistent index for cheap `list` +
+  `SUM(size)` quota. Managed via `/:db/:id/att[/:name]` (see change log).
 
 ### Field convention — snake_case everywhere (rust-standard)
 All couch-sitter-owned doc bodies (`tenant`, `application`, `user`) use
@@ -150,7 +158,79 @@ execute` writes a valid tombstone **but never runs worker code**, so
 `notify_change` never fires — clients only catch up on refresh. Use raw D1 only
 when you deliberately don't need live push; otherwise prefer `live-delete.sh`.
 
+**Already deleted via raw D1?** `notify_change` can't fire retroactively (the
+doc is gone), so open tabs stay stale — showing ghosts of the deleted rows.
+Re-emit the delete frames with the signed admin endpoint (no DB writes, pure
+Hub fan-out): `POST /api/broadcast-delete {"db_id":"couch-sitter","doc_ids":
+["…"]}` → broadcasts `deleted:true` frames on the `<db>:__null__` scope so
+connected clients drop the rows from IndexedDB live. Also `DELETE` those docs'
+leftover `change_log` rows so a from-zero re-pull can't resurrect them.
+
 ## Change log / open items
+
+### 2026-07-03 — `/api/broadcast-delete` + `cars` garage consolidation
+- New signed admin endpoint `POST /api/broadcast-delete {db_id, doc_ids}`
+  (`routes.rs::broadcast_delete`) re-emits `deleted:true` change-frames for docs
+  already removed via raw `wrangler d1` — the missing "notify after raw D1"
+  recovery tool. No DB writes; pure Hub fan-out on the null-tenant scope.
+- `GET /api/usage` added (per-`db_id` document + attachment storage rollup) plus
+  the couch-sitter apps-page **Documents**/**Images** columns (loaded once per
+  session; ↻ Usage to refresh).
+- Consolidated `cars`: guest-key sprawl (a new per-origin/device key each visit)
+  had spawned **17 "My Garage" tenants**. Kept the richest, deleted 14 duplicate
+  tenants + 234 stray docs + their change_log, then broadcast the removals.
+  Root fix going forward: use a portable signer (extension / nsec.app), one URL.
+
+### 2026-07-03 — document attachments (R2 blob plane)
+- Images/binaries now attach to documents via an **R2 bucket**
+  (`mycouch-attachments`, binding `ATTACHMENTS`), not D1 — D1's 2 MB row cap +
+  revision/broadcast amplification make it unfit for blobs. New crate `cf-r2`
+  (dual wasm/native backend, mirrors `cf-d1`); routes in
+  `workers/mycouch/src/routes_att.rs`; index table via migration
+  `0008_attachments.sql` (applied to remote D1). Worker rebuilt + deployed.
+- Routes (all MNA1-authed, db_id registry-checked): `PUT /:db/:id/att/:name`
+  (inline upload ≤ `INLINE_MAX_BYTES`, default 1 MiB — 413 above),
+  `GET /:db/:id/att/:name` (bytes), `DELETE /:db/:id/att/:name`,
+  `GET /:db/:id/att` (list from the D1 index). Deleting a document cascades:
+  its R2 prefix `{db_id}/{doc_id}/` and index rows are removed.
+- Key namespacing `{db_id}/{doc_id}/{name}` + a validated `name` slug keep a
+  request inside its own document. Global quota guard `R2_MAX_BYTES` (default
+  ~9 GiB, under the 10 GB free tier) → 507 when full.
+- Doc-body pointer convention (client-owned): `{ "image": { "name",
+  "content_type", "size", "width", "height" } }`.
+- **Pending (Phase 3, not built):** large uploads (> `INLINE_MAX_BYTES`) via
+  presigned direct-to-R2 PUT + presigned GET for `<img>`. Requires R2 **S3 API
+  credentials** (dashboard → R2 → Manage R2 API Tokens; set as worker secrets
+  `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY`) + bucket CORS. Until then, clients
+  compress images below 1 MiB and use the inline path. Verified end-to-end
+  (inline CRUD + list + delete cascade) 2026-07-03.
+
+### 2026-07-02 — db_id authorization from the application registry
+- The worker's `parse_db_id` (`workers/mycouch/src/routes.rs`) now authorizes a
+  db_id if a non-deleted `application` doc has that `database_name` — the
+  couch-sitter Applications registry is the source of truth. So **adding an app
+  in the console (Add Application, `database_name` = the db_id) authorizes its
+  data plane with no worker redeploy**; no more editing `ALLOWED_DBS` + deploy,
+  and no drift between "listed in the console" and "accepts reads/writes".
+- `ALLOWED_DBS` stays as a static fallback. The registry set is cached per
+  isolate for `DB_CACHE_TTL_MS` (30s) → at most one D1 read per window, not per
+  request; a newly-registered app becomes writable within the TTL.
+- Registered `cars` as "Car Maintenance" (`database_name=cars`) — it had 81 live
+  docs and was in `ALLOWED_DBS` but was never in the app registry, so the console
+  didn't list it.
+
+### 2026-07-02 — audit logs endpoint (`auth_logs`)
+- New `auth_logs` table (migration `0007_auth_logs.sql`, applied to remote D1) +
+  `GET`/`POST /api/auth-logs` in the worker (`workers/mycouch/src/routes_auth_logs.rs`).
+  Worker rebuilt + deployed.
+- couch-sitter Audit Logs view now calls `/api/auth-logs` (was `/admin/auth-logs`,
+  which never existed as a route → the worker parsed `admin` as a db_id and 400'd,
+  surfacing as the "failed to fetch" error). The client emits events at login /
+  logout / tenant_switch (`js/auth.js::logAuthEvent`); the server attributes
+  `user_id`/`pubkey`/`ip`/`timestamp` from the verified MNA1 envelope, so they
+  can't be spoofed by the reporter. Stateless MNA1 has no server-observed
+  session lifecycle, so a failed *login* can't self-report (nothing to sign the
+  report); `status='failed'` rows come from post-auth failures the client sees.
 
 ### 2026-06-30 — snake_case standardization
 - `cf-tenant` gained `description` + `created_at` (additive; roady unaffected).

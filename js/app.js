@@ -5,6 +5,8 @@ document.addEventListener('alpine:init', () => {
         currentView: 'apps',
         applications: [],
         deletedApplications: [],
+        storageUsage: {},    // db_id -> { image_files, image_bytes, doc_count, doc_bytes }
+        _storageLoaded: false, // GET /api/usage once per session (full D1 scan; not per-sync)
         tenants: [],
         deletedTenants: [],
         tenantMap: new Map(), // O(1) lookup by tenantId
@@ -81,34 +83,20 @@ document.addEventListener('alpine:init', () => {
 
         // Initialize
          async init() {
-              await this.loadOptions();
-              await this.loadApplications();
-              await this.loadAllTenants();
-              await this.loadUsers();
-              await this.loadDeletedTenants();
-              this.refreshNostrSession();
-              this.isLoading = false;
+            // Event wiring FIRST — synchronously, before any await. The boot
+            // flow (index.html) dispatches `nostr-connected` after restoring a
+            // session; if registration waited until after the loads below, a
+            // fast restore would fire the event before we listen and the UI
+            // would keep the empty pre-auth lists (fallback-DB reads).
 
-             // Setup sync if URL is configured
-             if (this.options.couchDbUrl) {
-                 await this.enableSync();
-             }
+            // Identity bound + scoped DB active → re-read everything. The
+            // initial loads below run pre-auth against the transient fallback
+            // DB and legitimately see zero docs.
+            window.addEventListener('nostr-connected', async () => {
+                await this.reloadAdminLists();
+            });
 
-             // Watch for view changes to load audit logs when needed
-             this.$watch('currentView', (view) => {
-                 if (view === 'audit-logs') {
-                     this.loadAuditLogs(0);
-                 }
-             });
-
-             // Watch for filter changes to reload logs
-             this.$watch('auditLogsFilters', () => {
-                 if (this.currentView === 'audit-logs') {
-                     this.loadAuditLogs(0);
-                 }
-             }, { deep: true });
-
-             // Reload admin lists when sync applies remote changes. The new
+             // Reload admin lists when sync applies remote changes. The
              // sync layer dispatches `db-sync-change` with { catchup|polled,
              // count } for batch pulls or { seq, doc_id } for a single live
              // change — reload only when something actually arrived.
@@ -116,11 +104,7 @@ document.addEventListener('alpine:init', () => {
                 const d = e.detail || {};
                 const hasChanges = (typeof d.count === 'number' && d.count > 0) || !!d.doc_id;
                 if (!hasChanges) return;
-                await this.loadApplications();
-                await this.loadAllTenants();
-                await this.loadUsers();
-                await this.loadDeletedTenants();
-                await this.loadDeletedUsers();
+                await this.reloadAdminLists();
             });
 
             // Listen for sync status changes
@@ -146,6 +130,46 @@ document.addEventListener('alpine:init', () => {
                 console.log('[App] Sync complete event:', e.detail);
                 this.syncStatus = 'idle'; // Complete usually means stopped, so idle
             });
+            // Initial loads. Pre-auth these read the fallback DB (empty);
+            // the `nostr-connected` handler above re-reads once the scoped
+            // DB is bound.
+            await this.loadOptions();
+            await this.loadApplications();
+            await this.loadStorageUsage();
+            await this.loadAllTenants();
+            await this.loadUsers();
+            await this.loadDeletedTenants();
+            this.refreshNostrSession();
+            this.isLoading = false;
+
+            // Setup sync if URL is configured
+            if (this.options.couchDbUrl) {
+                await this.enableSync();
+            }
+
+            // Watch for view changes to load audit logs when needed
+            this.$watch('currentView', (view) => {
+                if (view === 'audit-logs') {
+                    this.loadAuditLogs(0);
+                }
+            });
+
+            // Watch for filter changes to reload logs
+            this.$watch('auditLogsFilters', () => {
+                if (this.currentView === 'audit-logs') {
+                    this.loadAuditLogs(0);
+                }
+            }, { deep: true });
+        },
+        // One-stop refresh of every admin list. Called when the authed
+        // identity binds (nostr-connected) and when sync lands new docs.
+        async reloadAdminLists() {
+            await this.loadApplications();
+            await this.loadStorageUsage();
+            await this.loadAllTenants();
+            await this.loadUsers();
+            await this.loadDeletedTenants();
+            await this.loadDeletedUsers();
         },
 
         async loadDeletedTenants() {
@@ -185,6 +209,57 @@ document.addEventListener('alpine:init', () => {
                 this.applications = [];
                 this.deletedApplications = [];
             }
+        },
+
+        // Storage rolled up per app (db_id) from GET /api/usage: image (R2)
+        // bytes + document (D1 body) bytes. Loaded ONCE per session — it's a
+        // full D1 scan, so it is NOT re-run on every sync; the ↻ button forces
+        // a re-pull. Best-effort: failure/pre-auth 401 leaves it blank and
+        // never blocks the admin lists.
+        async loadStorageUsage(force = false) {
+            try {
+                if (!(window.Auth && window.Auth.isAuthenticated && window.Auth.isAuthenticated())) return;
+                if (this._storageLoaded && !force) return;
+                const base = (this.options.couchDbUrl || (location.origin + '/__api__')).replace(/\/+$/, '');
+                const response = await window.Auth.fetchWithAuth(`${base}/api/usage`, { method: 'GET' });
+                if (!response.ok) return;
+                const data = await response.json();
+                const map = {};
+                for (const u of (data.usage || [])) {
+                    map[u.db_id] = {
+                        image_files: u.image_files || 0,
+                        image_bytes: u.image_bytes || 0,
+                        doc_count: u.doc_count || 0,
+                        doc_bytes: u.doc_bytes || 0,
+                    };
+                }
+                this.storageUsage = map;
+                this._storageLoaded = true;
+            } catch (err) {
+                console.warn('Failed to load storage usage:', err);
+            }
+        },
+
+        refreshStorageUsage() { return this.loadStorageUsage(true); },
+
+        // Per-app display strings — matched by the app's db name.
+        appImages(app) {
+            const u = this.storageUsage[app.database_name];
+            if (!u || !u.image_files) return '—';
+            return `${u.image_files} img · ${this.formatBytes(u.image_bytes)}`;
+        },
+
+        appDocs(app) {
+            const u = this.storageUsage[app.database_name];
+            if (!u || !u.doc_count) return '—';
+            return `${u.doc_count} docs · ${this.formatBytes(u.doc_bytes)}`;
+        },
+
+        formatBytes(n) {
+            if (!n) return '0 B';
+            const units = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+            return `${(n / Math.pow(1024, i)).toFixed(i ? 1 : 0)} ${units[i]}`;
         },
 
         resetNewApplication() {
@@ -533,6 +608,22 @@ document.addEventListener('alpine:init', () => {
             if (!tenant || !tenant.application_id) return '-';
             return this.getApplicationName(tenant.application_id);
         },
+        // npub for a user doc, when derivable. MNA1-era docs carry the raw
+        // nostr pubkey (64 hex chars) in `sub`; legacy Clerk-era docs have
+        // opaque subs (`user_34tz...`) — no npub for those. Memoized: Alpine
+        // re-evaluates x-text per render and bech32 encoding isn't free.
+        userNpub(user) {
+            const sub = user?.sub;
+            if (typeof sub !== 'string' || !/^[0-9a-f]{64}$/i.test(sub)) return null;
+            if (!this._npubCache) this._npubCache = new Map();
+            if (!this._npubCache.has(sub)) {
+                let npub = null;
+                try { npub = window.encodeNpub?.(sub.toLowerCase()) || null; }
+                catch (_) { /* malformed pubkey — fall through to null */ }
+                this._npubCache.set(sub, npub);
+            }
+            return this._npubCache.get(sub);
+        },
 
         getUserTenants(user) {
             try {
@@ -810,7 +901,7 @@ document.addEventListener('alpine:init', () => {
 
                 // Empty couchDbUrl → same-origin Pages proxy at /__api__.
                 const base = (this.options.couchDbUrl || (location.origin + '/__api__')).replace(/\/+$/, '');
-                const url = `${base}/admin/auth-logs?${params}`;
+                const url = `${base}/api/auth-logs?${params}`;
 
                 const response = await window.Auth.fetchWithAuth(url, {
                     method: 'GET',
@@ -827,8 +918,8 @@ document.addEventListener('alpine:init', () => {
                 const data = await response.json();
                 this.auditLogs = data.docs || [];
 
-                // Don't show total count - just show what we got
-                this.auditLogsPagination.total = data.docs.length;
+                // Server returns the filtered total so pagination is accurate.
+                this.auditLogsPagination.total = data.total ?? (data.docs || []).length;
             } catch (err) {
                 console.error('[loadAuditLogs] Error:', err);
                 this.auditLogsError = err.message || 'Failed to load audit logs';
@@ -888,6 +979,8 @@ document.addEventListener('alpine:init', () => {
                 true,
             );
             if (confirmed) {
+                // Log while the identity can still sign the report.
+                await window.Auth.logAuthEvent('logout', 'success', { detail: npub });
                 a.logout(pubkey);
                 if (isActive) {
                     const remaining = a.listAccounts();

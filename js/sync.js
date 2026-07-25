@@ -72,6 +72,9 @@ window.Sync = {
             this._setStatus('error');
             return false;
         }
+        // Heal a wiped local mirror before the first pull — otherwise a
+        // stale last_seq makes both the WS catchup and the poll no-ops.
+        await DB.recoverSyncCursor();
         this._connect();
         this._scheduleDrain(50);
         // Immediate cold-start catch-up over HTTP, independent of the WS.

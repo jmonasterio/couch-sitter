@@ -230,6 +230,7 @@ class TenantManager {
         await this._saveActiveTenantId(tenant._id);
         this._notify();
         console.log(`✅ Switched to tenant: ${tenant.name}`);
+        window.Auth?.logAuthEvent?.('tenant_switch', 'success', { tenant_id: tenant._id, detail: tenant.name });
         return tenant;
     }
 
