@@ -259,6 +259,44 @@ const DB = {
         await this.db.outbox.update(id, { status: 'inflight' });
     },
 
+    // A tab close/reload/crash between outboxMarkInflight() and the response
+    // strands the row at status='inflight' forever — outboxNext() only ever
+    // selects 'pending', so the write is applied locally but never sent, and
+    // its pending counter never returns to 0. Sweep on every sync start.
+    async outboxRecoverInflight() {
+        const n = await this.db.outbox
+            .where('status').equals('inflight')
+            .modify({ status: 'pending' });
+        if (n) console.warn(`[DB] recovered ${n} stranded in-flight outbox entr${n === 1 ? 'y' : 'ies'}`);
+        return n || 0;
+    },
+
+    // Flip parked ('failed') entries back to 'pending'. An entry only reaches
+    // 'failed' after exhausting retries, and it is the ONLY copy of that
+    // mutation, so it is never discarded automatically — recovery is explicit.
+    async outboxRetryFailed() {
+        const n = await this.db.outbox
+            .where('status').equals('failed')
+            .modify({ status: 'pending', attempts: 0 });
+        return n || 0;
+    },
+
+    // Re-queue an entry as a BLIND write (guard removed). Used when the server
+    // answers a guarded write with its "no such document" conflict payload
+    // (version 0): the guard can never match, so retrying unchanged loops
+    // forever, and adopting that empty doc would wipe the local row.
+    async outboxRequeueBlind(id) {
+        await this.db.transaction('rw', this.db.outbox, async () => {
+            const e = await this.db.outbox.get(id);
+            if (!e) return;
+            delete e.ifVersion;
+            delete e.base;
+            e.status = 'pending';
+            e.attempts = (e.attempts || 0) + 1;
+            await this.db.outbox.put(e);
+        });
+    },
+
     /**
      * Server accepted the mutation. Replace the optimistic row's version
      * with the server-assigned one and decrement pending.

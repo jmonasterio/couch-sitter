@@ -120,7 +120,15 @@
     <script type="module">
         import { NostrAuth, NostrLoginFlow, LoginState, encodeNpub, detectPlatform, generateQRCode } from './js/nostr-universal.js';
 
-        const auth = new NostrAuth({ allowLocalDev: true });
+        // relay.argw.com is the only relay these apps use. This MUST be
+        // explicit: without it NostrAuth falls back to the vendored lib's
+        // default (relay.nsec.app / damus / nos.lol), which makes every
+        // authenticated request depend on a third party — relay.nsec.app
+        // returned 502 on 2026-08-02 and a sibling app stalled at boot.
+        const auth = new NostrAuth({
+            allowLocalDev: true,
+            relays: ['wss://relay.argw.com'],
+        });
         window.Auth.setAuth(auth);
         // Expose for Alpine templates (Users tab shows npub derived from
         // user.sub when it's a raw 64-hex nostr pubkey).
@@ -128,7 +136,7 @@
 
         // ── Profile fetch ──────────────────────────────────────────────
         async function fetchNostrProfile(pubkey) {
-            for (const url of ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nsec.app']) {
+            for (const url of ['wss://relay.argw.com']) {
                 try {
                     const result = await new Promise((resolve, reject) => {
                         const ws = new WebSocket(url);
