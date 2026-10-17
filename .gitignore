@@ -2,3 +2,4 @@
 *.log
 _check_function.js
 mycouch-backup-*.sql
+__pycache__/

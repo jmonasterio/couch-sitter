@@ -1,53 +1,33 @@
 # Icons
 
-This directory contains PWA icons.
+`icon.svg` is the master artwork (a sofa on the manifest's `#2c3e50`). Every
+other file in here — plus `/favicon.ico` at the repo root — is generated from
+the same rectangle coordinates by `scripts/make-icons.py` (Pillow only, no SVG
+rasterizer needed):
 
-## Required Icons
+```sh
+python scripts/make-icons.py
+```
 
-Generate icons in the following sizes:
-- 72x72
-- 96x96
-- 128x128
-- 144x144
-- 152x152
-- 192x192
-- 384x384
-- 512x512
+| File | Purpose |
+| --- | --- |
+| `icon.svg` | `<link rel="icon" type="image/svg+xml">`, manifest `sizes: any` |
+| `icon-{32,72,96,128,144,152,192,384,512}.png` | manifest `purpose: any`, apple-touch |
+| `icon-maskable-{192,512}.png` | manifest `purpose: maskable` — glyph inset to 72% for the circular crop |
+| `../favicon.ico` | 16/32/48 frames, for the implicit `/favicon.ico` request |
 
-Also generate maskable icons (with safe area):
-- 192x192 (maskable)
-- 512x512 (maskable)
+## Editing
 
-## Icon Guidelines
+Change geometry in **both** `icon.svg` and the `COUCH` list in
+`scripts/make-icons.py`, then re-run the script. The dark notches either side
+of the seat cushion are load-bearing: without them the silhouette collapses
+into a featureless slab below ~32px.
 
-### Design
-- Use a simple, recognizable design
-- Keep important elements within safe area for maskable icons
-- Use high contrast colors
-- Icon should represent equipment/checklist/touring theme
+## Why `favicon.ico` must be a real file
 
-### Suggested Design
-A simple icon representing:
-- Checklist/clipboard
-- Road/touring symbol
-- Equipment case
-- Musical note with checklist
-
-## Generation Tools
-
-Use one of these tools to generate icons:
-- https://realfavicongenerator.net/
-- https://www.pwabuilder.com/imageGenerator
-- https://maskable.app/ (for maskable icons)
-
-## Temporary Placeholder
-
-Until custom icons are created, you can use a simple colored square:
-1. Create a 512x512 solid color image (#2c3e50)
-2. Add white text "R" in the center
-3. Resize to all required sizes
-
-## File Naming
-
-- Standard icons: `icon-{size}.png`
-- Maskable icons: `icon-maskable-{size}.png`
+`wrangler.toml` sets `pages_build_output_dir = "."`, so an unknown path is
+answered with `index.html` — a missing icon returns **200 `text/html`** rather
+than 404. The browser can't decode it, silently falls back, and paints a stale
+cached icon for the origin (this is exactly how the icons went missing
+unnoticed). After changing icons, hard-reload: `sw.js` runtime-caches
+responses, so a stale HTML-bodied `.png` can survive in the SW cache.

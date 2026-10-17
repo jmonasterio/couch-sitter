@@ -429,9 +429,6 @@ const DB = {
     async updateApplication(app) {
         const { doc_id, doc_type, body } = this._splitLegacy(app);
         body.updated_at = new Date().toISOString();
-        // Strip any leftover Clerk fields lingering on old docs.
-        delete body.clerkIssuerId;
-        delete body.clerkSecretKey;
         return await this._putLocal({
             doc_id, doc_type, tenant_id: null, body, deleted: !!body.deleted_at,
         });

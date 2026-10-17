@@ -9,7 +9,6 @@ Couch-Sitter is a web-based admin panel for managing multi-application, multi-te
 ### Applications
 - Create, edit, and delete CouchDB applications
 - Each application maps to a specific CouchDB database
-- Associate applications with Clerk JWT issuers for authentication
 - Optional descriptions and custom database names
 - Soft delete with restore from trash
 
@@ -61,7 +60,6 @@ Tenant (1) ──→ (Many) Users (stored as user.tenantIds)
   name: 'Roady',
   description: 'Band management app',
   databaseName: 'roady',
-  clerkIssuerId: 'https://roady.clerk.accounts.dev',
   createdAt: ISO string,
   updatedAt: ISO string,
   deletedAt: ISO string (if deleted)
@@ -129,7 +127,6 @@ Tenant (1) ──→ (Many) Users (stored as user.tenantIds)
    - Application Name (required)
    - Description (optional)
    - Database Name (auto-generated if empty)
-   - Clerk Issuer URL (optional)
 4. Click **Save**
 
 ### Managing Tenants
@@ -275,7 +272,6 @@ python -m http.server 8000
 - **MyCouch JWT Proxy** - Authentication gateway for CouchDB (one per application)
 - **Roady PWA** - Band management app using Couch-Sitter admin panel
 - **CouchDB** - Document database backend
-- **Clerk** - Authentication provider (optional)
 
 ## License
 

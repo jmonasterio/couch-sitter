@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Couch-Sitter">
+  <title>Couch-Sitter</title>
+  <!-- Master vector for the couch-sitter icon. The PNG/ICO assets are drawn
+       from these exact coordinates by scripts/make-icons.py; if you move a
+       rectangle here, move it there too (and re-run the script). -->
+  <rect width="512" height="512" rx="92" ry="92" fill="#2c3e50"/>
+  <g fill="#f8fafc">
+    <!-- backrest, full width -->
+    <rect x="41" y="122" width="430" height="100" rx="40" ry="40"/>
+    <!-- arms, rising above the cushion; the dark notches either side of the
+         cushion are what make this read as a sofa at 16px -->
+    <rect x="41" y="232" width="82" height="120" rx="30" ry="30"/>
+    <rect x="389" y="232" width="82" height="120" rx="30" ry="30"/>
+    <!-- seat cushion -->
+    <rect x="141" y="248" width="230" height="104" rx="28" ry="28"/>
+    <!-- base rail -->
+    <rect x="41" y="338" width="430" height="34" rx="16" ry="16"/>
+    <!-- feet -->
+    <rect x="62" y="368" width="50" height="44" rx="14" ry="14"/>
+    <rect x="400" y="368" width="50" height="44" rx="14" ry="14"/>
+  </g>
+</svg>

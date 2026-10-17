@@ -166,6 +166,39 @@ Hub fan-out): `POST /api/broadcast-delete {"db_id":"couch-sitter","doc_ids":
 connected clients drop the rows from IndexedDB live. Also `DELETE` those docs'
 leftover `change_log` rows so a from-zero re-pull can't resurrect them.
 
+### Purging throwaway test tenants
+`scripts/purge-test-tenants.py` (dry-run by default, `--apply` to delete).
+
+A browser E2E run against a clean profile is a **new identity** to the backend,
+so the first sync mints a personal tenant and the app seeds its catalog into it
+— in **production**, because the apps' dev servers proxy `/__api__/*` to the
+deployed worker. In cars this needs no login at all: `identity.js::_mint` makes
+a device key on first visit. Reproduced 2026-08-08 by loading the page twice
+with cleared storage — two tenants. Backlog at that point: 81 tenants, 345
+payload documents, 11 minted in one day.
+
+Prevention is the pinned E2E identity in `~/.config/mycouch-rs/e2e.key`, seeded
+into the app's own identity storage *before* first paint (per-app snippets in
+cars/house/roady AGENTS.md) — every test reuses one account, so one tenant per
+app instead of one per run. Verified on cars: seed, boot, wipe storage, re-seed,
+boot again → the same `tenant_19fe47c6466_0fcef20c`, no second mint. This script
+is the janitor for the backlog and for tests that legitimately exercise the
+first-run/minting path.
+
+Selection is by **membership, not name**: a tenant is a candidate iff no kept
+identity (`KEEP_HASHES` in the script — the human, plus the pinned E2E key) is a
+member. A test "My Garage" and a real "My Garage" are indistinguishable by name.
+It hard-deletes (garbage, not a tombstone) across `documents`, `doc_revisions`,
+`mutations`, `attachments`, `change_log`, `tenant_members`, `invitations`,
+`auth_logs`, `client_checkpoints`, exports a full backup to `mycouch-rs/backups/`
+first, and then tries `/api/broadcast-delete` so open admin tabs drop the rows
+live. That last step 403s until the caller's pubkey is in the worker's
+`ADMIN_PUBKEYS` (still `""` in `wrangler.toml`) — the purge itself is unaffected,
+just reload the admin tab. It never touches `user` docs.
+
+First run, 2026-08-09: 83 tenants and 373 documents removed, 1659 rows deleted,
+D1 1.50 MB → 1.05 MB.
+
 ## Change log / open items
 
 ### 2026-07-03 — `/api/broadcast-delete` + `cars` garage consolidation
